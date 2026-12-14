@@ -8,60 +8,75 @@ st.set_page_config(
     layout="centered",
 )
 
-# Orodha pana ya Forex pairs (Majors, Minors/Crosses, & Exotics kwa muundo wa yfinance)
-FOREX_PAIRS = [
+# Kamusi ya pairs: Jina safi linaloonekana kwa mtumiaji -> Ticker halisi ya yfinance
+PAIR_MAP = {
     # --- MAJORS ---
-    "EURUSD=X",
-    "GBPUSD=X",
-    "USDJPY=X",
-    "USDCHF=X",
-    "AUDUSD=X",
-    "USDCAD=X",
-    "NZDUSD=X",
+    "EURUSD": "EURUSD=X",
+    "GBPUSD": "GBPUSD=X",
+    "USDJPY": "USDJPY=X",
+    "USDCHF": "USDCHF=X",
+    "AUDUSD": "AUDUSD=X",
+    "USDCAD": "USDCAD=X",
+    "NZDUSD": "NZDUSD=X",
     # --- EUR CROSSES ---
-    "EURGBP=X",
-    "EURJPY=X",
-    "EURCHF=X",
-    "EURAUD=X",
-    "EURCAD=X",
-    "EURNZD=X",
+    "EURGBP": "EURGBP=X",
+    "EURJPY": "EURJPY=X",
+    "EURCHF": "EURCHF=X",
+    "EURAUD": "EURAUD=X",
+    "EURCAD": "EURCAD=X",
+    "EURNZD": "EURNZD=X",
     # --- GBP CROSSES ---
-    "GBPJPY=X",
-    "GBPCHF=X",
-    "GBPAUD=X",
-    "GBPCAD=X",
-    "GBPNZD=X",
+    "GBPJPY": "GBPJPY=X",
+    "GBPCHF": "GBPCHF=X",
+    "GBPAUD": "GBPAUD=X",
+    "GBPCAD": "GBPCAD=X",
+    "GBPNZD": "GBPNZD=X",
     # --- JPY CROSSES ---
-    "AUDJPY=X",
-    "CADJPY=X",
-    "CHFJPY=X",
-    "NZDJPY=X",
+    "AUDJPY": "AUDJPY=X",
+    "CADJPY": "CADJPY=X",
+    "CHFJPY": "CHFJPY=X",
+    "NZDJPY": "NZDJPY=X",
     # --- OTHER MINORS ---
-    "AUDCAD=X",
-    "AUDCHF=X",
-    "AUDNZD=X",
-    "CADCHF=X",
-    "NZDCAD=X",
-    "NZDCHF=X",
-    # --- EXOTICS & METALS ---
-    "USDZAR=X",
-    "USDMXN=X",
-    "USDTRY=X",
-    "USDSEK=X",
-    "USDNOK=X",
-    "USDDKK=X",
-    "USDSGD=X",
-    "USDHKD=X",
-    "USDCNH=X",
-    "USDINR=X",
-    "EURZAR=X",
-    "EURTRY=X",
-    "EURSEK=X",
-    "EURNOK=X",
-    "GBPZAR=X",
-    "GC=F",       # Gold (XAU/USD futures)
-    "SI=F",       # Silver (XAG/USD futures)
-]
+    "AUDCAD": "AUDCAD=X",
+    "AUDCHF": "AUDCHF=X",
+    "AUDNZD": "AUDNZD=X",
+    "CADCHF": "CADCHF=X",
+    "NZDCAD": "NZDCAD=X",
+    "NZDCHF": "NZDCHF=X",
+    # --- EXOTICS ---
+    "USDZAR": "USDZAR=X",
+    "USDMXN": "USDMXN=X",
+    "USDTRY": "USDTRY=X",
+    "USDSEK": "USDSEK=X",
+    "USDNOK": "USDNOK=X",
+    "USDDKK": "USDDKK=X",
+    "USDSGD": "USDSGD=X",
+    "USDHKD": "USDHKD=X",
+    "USDCNH": "USDCNH=X",
+    "USDINR": "USDINR=X",
+    "EURZAR": "EURZAR=X",
+    "EURTRY": "EURTRY=X",
+    "EURSEK": "EURSEK=X",
+    "EURNOK": "EURNOK=X",
+    "GBPZAR": "GBPZAR=X",
+    # --- METALS & CRYPTO ---
+    "XAUUSD (Gold)": "GC=F",
+    "XAGUSD (Silver)": "SI=F",
+    "BTCUSD": "BTC-USD",
+    "ETHUSD": "ETH-USD",
+    "SOLUSD": "SOL-USD",
+}
+
+
+def resolve_ticker(user_pair: str) -> str:
+    """Inabadilisha jina safi la pair (mfano USDJPY) kwenda muundo wa yfinance nyuma ya pazia."""
+    cleaned = user_pair.strip().upper().replace("/", "")
+    if cleaned in PAIR_MAP:
+        return PAIR_MAP[cleaned]
+    # Kama mtumiaji ameandika pair ya forex yenye herufi 6 (mfano USDSGD) isiyo kwenye orodha
+    if len(cleaned) == 6 and cleaned.isalpha():
+        return f"{cleaned}=X"
+    return cleaned
 
 
 def hash_password(password: str) -> str:
@@ -142,7 +157,7 @@ def show_main_app():
     top_left, top_right = st.columns([3, 1])
     with top_left:
         st.title("📈 Kimm Trader")
-        st.caption(f"Karibu, **{display_name}** — Chagua pair ya Forex au ingiza ya kwako")
+        st.caption(f"Karibu, **{display_name}** — Tafuta au chagua pair unayotaka")
     with top_right:
         st.write("")
         if st.button("Toka (Logout)", use_container_width=True):
@@ -151,21 +166,27 @@ def show_main_app():
 
     st.divider()
 
-    # Chagua kutoka kwenye Forex pairs zote au andika pair yako mwenyewe
-    pair_options = FOREX_PAIRS + ["Andika pair nyingine (Custom)"]
-    selected_option = st.selectbox(
-        "Chagua Pair ya Forex (unaweza kutafuta kwa kuandika)",
-        pair_options,
+    # Kisanduku cha kutafuta pair haraka bila kuscroll orodha ndefu
+    search_query = st.text_input(
+        "🔍 Tafuta Pair (andika jina la pair mfano: USDJPY, EURUSD, GBP, XAUUSD)",
+        placeholder="Andika hapa kutafuta pair...",
+    ).strip().upper().replace("/", "")
+
+    all_clean_pairs = list(PAIR_MAP.keys())
+
+    if search_query:
+        filtered_pairs = [p for p in all_clean_pairs if search_query in p.upper()]
+        # Kama alichoandika hakipo kwenye orodha, mruhusu akitumie moja kwa moja
+        if not filtered_pairs:
+            filtered_pairs = [search_query]
+    else:
+        filtered_pairs = all_clean_pairs
+
+    selected_clean_pair = st.selectbox(
+        f"Chagua Pair ({len(filtered_pairs)} zimepatikana)",
+        filtered_pairs,
         index=0,
     )
-
-    if selected_option == "Andika pair nyingine (Custom)":
-        clean_pair = st.text_input(
-            "Ingiza Pair / Ticker unayotaka",
-            placeholder="Mfano: BTC-USD, ETH-USD, US30, ^GSPC",
-        ).strip().upper()
-    else:
-        clean_pair = selected_option
 
     col1, col2 = st.columns(2)
     with col1:
@@ -174,20 +195,22 @@ def show_main_app():
         mode = st.selectbox("Mode", ["BALANCED", "TREND", "BREAKOUT"], index=0)
 
     if st.button("Angalia Signal", type="primary", use_container_width=True):
-        if not clean_pair:
-            st.error("Tafadhali chagua au ingiza pair kwanza.")
+        if not selected_clean_pair:
+            st.error("Tafadhali tafuta au chagua pair kwanza.")
             return
 
-        with st.spinner(f"Inachambua {clean_pair}..."):
-            res = get_signal(clean_pair, interval=interval, mode=mode)
+        yahoo_ticker = resolve_ticker(selected_clean_pair)
+
+        with st.spinner(f"Inachambua {selected_clean_pair}..."):
+            res = get_signal(yahoo_ticker, interval=interval, mode=mode)
 
         direction = res.get("direction", "NO DATA")
         if direction == "BUY":
-            st.success(f"🟢 **{direction}** ({clean_pair}) — {res.get('percent', 0)}% ({res.get('reason', '')})")
+            st.success(f"🟢 **{direction}** ({selected_clean_pair}) — {res.get('percent', 0)}% ({res.get('reason', '')})")
         elif direction == "SELL":
-            st.error(f"🔴 **{direction}** ({clean_pair}) — {res.get('percent', 0)}% ({res.get('reason', '')})")
+            st.error(f"🔴 **{direction}** ({selected_clean_pair}) — {res.get('percent', 0)}% ({res.get('reason', '')})")
         else:
-            st.warning(f"🟡 **{direction}** ({clean_pair}) — {res.get('percent', 0)}% ({res.get('reason', '')})")
+            st.warning(f"🟡 **{direction}** ({selected_clean_pair}) — {res.get('percent', 0)}% ({res.get('reason', '')})")
 
         if res.get("price") is not None:
             m1, m2, m3 = st.columns(3)
