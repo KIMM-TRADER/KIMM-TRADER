@@ -10,7 +10,7 @@ st.set_page_config(
     layout="centered",
 )
 
-MIN_CONFIDENCE = 75.0
+MIN_CONFIDENCE = 50.0
 
 # Orodha ya Timezone zinazoweza kuchaguliwa na mtumiaji
 TIMEZONE_OPTIONS = {
@@ -132,7 +132,7 @@ def hash_password(password: str) -> str:
 
 
 def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
-    """Inakagua kama mode imefikia angalau min_conf (75%) na ina mwelekeo halali (BUY/SELL)."""
+    """Inakagua kama mode imefikia angalau min_conf (50%) na ina mwelekeo halali (BUY/SELL)."""
     raw_dir = str(res.get("direction", "NO DATA")).upper()
     try:
         percent = float(res.get("percent", 0) or 0)
@@ -140,7 +140,7 @@ def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
         percent = 0.0
 
     qualified = raw_dir in ("BUY", "SELL") and percent >= min_conf
-    decision = raw_dir if qualified else "BELOW 75% / NO DECISION"
+    decision = raw_dir if qualified else f"BELOW {min_conf:.0f}% / NO DECISION"
     return {
         "raw_direction": raw_dir,
         "percent": percent,
@@ -151,20 +151,18 @@ def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
 
 
 if "users" not in st.session_state:
-    st.session_state.users = {
-        "kimm": {
-            "name": "Kimm Trader",
-            "password_hash": hash_password("1234"),
-        }
-    }
+    st.session_state.users = {}
 
 if "logged_in_user" not in st.session_state:
     st.session_state.logged_in_user = None
 
+if "active_page" not in st.session_state:
+    st.session_state.active_page = "Home"
+
 
 def show_auth_screen():
     st.markdown(LOGO_HTML, unsafe_allow_html=True)
-    st.caption("Ingia kwenye akaunti yako au jisajili kama wewe ni mgeni")
+    st.caption("Jisajili kama wewe ni mgeni, au ingia kama tayari una akaunti")
 
     tab_login, tab_register = st.tabs(["🔐 Login (Ingia)", "📝 Register (Jisajili)"])
 
@@ -180,15 +178,14 @@ def show_auth_screen():
                     st.error("Tafadhali jaza username na password.")
                 elif user_data and user_data["password_hash"] == hash_password(password):
                     st.session_state.logged_in_user = username
+                    st.session_state.active_page = "Home"
                     st.success("Umeingia kwa mafanikio!")
                     st.rerun()
                 else:
-                    st.error("Username au password si sahihi.")
-
-        st.info("Akaunti ya majaribio: Username **`kimm`** | Password **`1234`**")
+                    st.error("Username au password si sahihi. Kama huna akaunti, jisajili kwenye tab ya Register.")
 
     with tab_register:
-        st.write("Kama wewe ni mgeni, tengeneza akaunti mpya hapa chini:")
+        st.write("Tengeneza akaunti yako hapa chini ili uweze kuingia:")
         with st.form("register_form"):
             full_name = st.text_input("Jina Kamili (Hiari)").strip()
             new_username = st.text_input("Chagua Username").strip().lower()
@@ -213,6 +210,7 @@ def show_auth_screen():
                         "password_hash": hash_password(new_password),
                     }
                     st.session_state.logged_in_user = new_username
+                    st.session_state.active_page = "Home"
                     st.success("Usajili umekamilika! Karibu Kimm Trader.")
                     st.rerun()
 
@@ -263,22 +261,29 @@ def render_mode_card(mode_name: str, pair_label: str, res: dict, mode_eval: dict
                 )
 
 
-def show_main_app():
-    current_user = st.session_state.logged_in_user
-    display_name = st.session_state.users.get(current_user, {}).get("name", current_user)
+def show_home_page(display_name: str):
+    st.subheader("🏠 Home — Karibu Kimm Trader")
+    st.write(f"Habari **{display_name}**, karibu kwenye dashibodi yako ya uchambuzi wa masoko.")
 
-    top_left, top_right = st.columns([3, 1])
-    with top_left:
-        st.markdown(LOGO_HTML, unsafe_allow_html=True)
-        st.caption(f"Karibu, **{display_name}** — Tafuta au chagua pair unayotaka")
-    with top_right:
-        st.write("")
-        if st.button("Toka (Logout)", use_container_width=True):
-            st.session_state.logged_in_user = None
-            st.rerun()
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Pairs Zinazopatikana", len(PAIR_MAP))
+    m2.metric("Kiwango cha Mode", f"≥ {MIN_CONFIDENCE:.0f}%")
+    m3.metric("Modes Zilizounganishwa", len(ALL_MODES))
 
-    st.divider()
+    with st.container(border=True):
+        st.markdown("### 📌 Mwongozo wa Haraka")
+        st.markdown(
+            "- **Modes Zote 3 (`BALANCED`, `TREND`, `BREAKOUT`):** Zinachambuliwa kwa pamoja ukibonyeza kuangalia signal.\n"
+            f"- **Sheria ya Signal Kuu:** Hutoka tu endapo modes zote 3 zinafikisha angalau **{MIN_CONFIDENCE:.0f}%** na zina mwelekeo mmoja (`BUY` au `SELL`).\n"
+            "- **Muda wa Kuingia (`Enter at`):** Huonyeshwa kulingana na **Timezone** uliyochagua na kukuachia muda wa kujiandaa."
+        )
 
+    if st.button("🚀 Nenda Kwenye Signals", type="primary", use_container_width=True):
+        st.session_state.active_page = "Signals"
+        st.rerun()
+
+
+def show_signals_page():
     # Kisanduku cha kutafuta pair haraka
     search_query = st.text_input(
         "🔍 Tafuta Pair (andika jina la pair mfano: USDJPY, EURUSD, GBP, XAUUSD)",
@@ -350,27 +355,27 @@ def show_main_app():
         st.caption(
             f"Imeangaliwa saa **{checked_time_str} ({tz_short})** • "
             f"Kiwango cha uamuzi kwa kila mode: **≥ {MIN_CONFIDENCE:.0f}%** • "
-            f"Modes zilizofikisha ≥75%: **{len(qualified_modes)}/3**"
+            f"Modes zilizofikisha ≥{MIN_CONFIDENCE:.0f}%: **{len(qualified_modes)}/3**"
         )
 
-        # Signal kuu hutoka tu endapo modes ZOTE 3 zimefikisha >= 75% na zina mwelekeo mmoja
+        # Signal kuu hutoka tu endapo modes ZOTE 3 zimefikisha >= 50% na zina mwelekeo mmoja
         if len(qualified_buy) == len(ALL_MODES):
             avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
             st.success(
-                f"🟢 **SIGNAL KUU: BUY (3/3 MODES ≥ 75% — Wastani {avg_conf:.1f}%)**\n\n"
+                f"🟢 **SIGNAL KUU: BUY (3/3 MODES ≥ {MIN_CONFIDENCE:.0f}% — Wastani {avg_conf:.1f}%)**\n\n"
                 f"⏰ **Enter at {entry_time_str} ({tz_short})**"
             )
         elif len(qualified_sell) == len(ALL_MODES):
             avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
             st.error(
-                f"🔴 **SIGNAL KUU: SELL (3/3 MODES ≥ 75% — Wastani {avg_conf:.1f}%)**\n\n"
+                f"🔴 **SIGNAL KUU: SELL (3/3 MODES ≥ {MIN_CONFIDENCE:.0f}% — Wastani {avg_conf:.1f}%)**\n\n"
                 f"⏰ **Enter at {entry_time_str} ({tz_short})**"
             )
         else:
             st.warning(
                 f"🟡 **HAKUNA SIGNAL KUU YA BUY/SELL (WAIT)**\n\n"
                 f"Inahitajika **modes zote 3** ziwe na angalau **{MIN_CONFIDENCE:.0f}%** na **mwelekeo mmoja** "
-                f"(BUY ≥75%: {len(qualified_buy)}/3 | SELL ≥75%: {len(qualified_sell)}/3)."
+                f"(BUY ≥{MIN_CONFIDENCE:.0f}%: {len(qualified_buy)}/3 | SELL ≥{MIN_CONFIDENCE:.0f}%: {len(qualified_sell)}/3)."
             )
 
         for mode_name in ALL_MODES:
@@ -382,6 +387,40 @@ def show_main_app():
                 entry_time_str,
                 tz_short,
             )
+
+
+def show_main_app():
+    current_user = st.session_state.logged_in_user
+    display_name = st.session_state.users.get(current_user, {}).get("name", current_user)
+
+    top_left, top_right = st.columns([3, 1])
+    with top_left:
+        st.markdown(LOGO_HTML, unsafe_allow_html=True)
+        st.caption(f"Akaunti: **{display_name}**")
+    with top_right:
+        st.write("")
+        if st.button("Toka (Logout)", use_container_width=True):
+            st.session_state.logged_in_user = None
+            st.session_state.active_page = "Home"
+            st.rerun()
+
+    # Menu kuu ya kuchagua kati ya Home na Signals
+    menu_choice = st.radio(
+        "Menu",
+        ["Home", "Signals"],
+        index=0 if st.session_state.active_page == "Home" else 1,
+        horizontal=True,
+        label_visibility="collapsed",
+        format_func=lambda x: "🏠 Home" if x == "Home" else "📊 Signals",
+    )
+    st.session_state.active_page = menu_choice
+
+    st.divider()
+
+    if st.session_state.active_page == "Home":
+        show_home_page(display_name)
+    else:
+        show_signals_page()
 
 
 if st.session_state.logged_in_user:
