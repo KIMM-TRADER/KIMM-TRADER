@@ -10,6 +10,8 @@ st.set_page_config(
     layout="centered",
 )
 
+MIN_CONFIDENCE = 75.0
+
 # Orodha ya Timezone zinazoweza kuchaguliwa na mtumiaji
 TIMEZONE_OPTIONS = {
     "Africa/Dar_es_Salaam (EAT, UTC+3)": "Africa/Dar_es_Salaam",
@@ -129,6 +131,25 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
+def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
+    """Inakagua kama mode imefikia angalau min_conf (75%) na ina mwelekeo halali (BUY/SELL)."""
+    raw_dir = str(res.get("direction", "NO DATA")).upper()
+    try:
+        percent = float(res.get("percent", 0) or 0)
+    except (TypeError, ValueError):
+        percent = 0.0
+
+    qualified = raw_dir in ("BUY", "SELL") and percent >= min_conf
+    decision = raw_dir if qualified else "BELOW 75% / NO DECISION"
+    return {
+        "raw_direction": raw_dir,
+        "percent": percent,
+        "qualified": qualified,
+        "decision": decision,
+        "reason": res.get("reason", ""),
+    }
+
+
 if "users" not in st.session_state:
     st.session_state.users = {
         "kimm": {
@@ -196,28 +217,30 @@ def show_auth_screen():
                     st.rerun()
 
 
-def render_mode_card(mode_name: str, pair_label: str, res: dict, entry_time_str: str, tz_short: str):
-    direction = res.get("direction", "NO DATA")
-    percent = res.get("percent", 0)
-    reason = res.get("reason", "")
+def render_mode_card(mode_name: str, pair_label: str, res: dict, mode_eval: dict, entry_time_str: str, tz_short: str):
+    qualified = mode_eval["qualified"]
+    decision = mode_eval["decision"]
+    raw_dir = mode_eval["raw_direction"]
+    percent = mode_eval["percent"]
+    reason = mode_eval["reason"]
 
     with st.container(border=True):
         st.markdown(f"### ⚙️ Mode: **{mode_name}**")
 
-        if direction == "BUY":
+        if qualified and decision == "BUY":
             st.success(
-                f"🟢 **DIRECTION: {direction}** ({pair_label}) — Nguvu: **{percent}%**\n\n"
-                f"⏰ **Enter at {entry_time_str} ({tz_short})** (Interval ya dakika 1) • {reason}"
+                f"🟢 **UAMUZI: BUY** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
+                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
             )
-        elif direction == "SELL":
+        elif qualified and decision == "SELL":
             st.error(
-                f"🔴 **DIRECTION: {direction}** ({pair_label}) — Nguvu: **{percent}%**\n\n"
-                f"⏰ **Enter at {entry_time_str} ({tz_short})** (Interval ya dakika 1) • {reason}"
+                f"🔴 **UAMUZI: SELL** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
+                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
             )
         else:
             st.warning(
-                f"🟡 **DIRECTION: {direction}** ({pair_label}) — Nguvu: **{percent}%**\n\n"
-                f"⏰ **Next check / window: {entry_time_str} ({tz_short})** • {reason}"
+                f"🟡 **UAMUZI: HAKUNA (Chini ya {MIN_CONFIDENCE:.0f}%)** — "
+                f"Hali ya sasa: **{raw_dir} ({percent:.1f}%)** • {reason}"
             )
 
         if res.get("price") is not None:
@@ -311,32 +334,54 @@ def show_main_app():
         tz_short = now_user_tz.tzname() or tz_name
 
         results_by_mode = {}
+        evals_by_mode = {}
+
         with st.spinner(f"Inachambua {selected_clean_pair} kwenye modes zote 3..."):
             for m in ALL_MODES:
-                results_by_mode[m] = get_signal(yahoo_ticker, interval=interval, mode=m)
+                res = get_signal(yahoo_ticker, interval=interval, mode=m)
+                results_by_mode[m] = res
+                evals_by_mode[m] = evaluate_mode(res, min_conf=MIN_CONFIDENCE)
 
-        directions = [r.get("direction", "NO DATA") for r in results_by_mode.values()]
-        buy_count = directions.count("BUY")
-        sell_count = directions.count("SELL")
+        qualified_modes = [e for e in evals_by_mode.values() if e["qualified"]]
+        qualified_buy = [m for m, e in evals_by_mode.items() if e["qualified"] and e["decision"] == "BUY"]
+        qualified_sell = [m for m, e in evals_by_mode.items() if e["qualified"] and e["decision"] == "SELL"]
 
         st.subheader(f"📊 Matokeo ya {selected_clean_pair} ({interval})")
         st.caption(
             f"Imeangaliwa saa **{checked_time_str} ({tz_short})** • "
-            f"Muda wa kuingia (1m interval): **Enter at {entry_time_str} ({tz_short})**"
+            f"Kiwango cha uamuzi kwa kila mode: **≥ {MIN_CONFIDENCE:.0f}%** • "
+            f"Modes zilizofikisha ≥75%: **{len(qualified_modes)}/3**"
         )
 
-        if buy_count >= 2:
-            st.success(f"🔥 **CONSENSUS ({buy_count}/3 MODES): BUY** — **Enter at {entry_time_str} ({tz_short})**")
-        elif sell_count >= 2:
-            st.error(f"🔥 **CONSENSUS ({sell_count}/3 MODES): SELL** — **Enter at {entry_time_str} ({tz_short})**")
+        # Signal kuu hutoka tu endapo modes ZOTE 3 zimefikisha >= 75% na zina mwelekeo mmoja
+        if len(qualified_buy) == len(ALL_MODES):
+            avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
+            st.success(
+                f"🟢 **SIGNAL KUU: BUY (3/3 MODES ≥ 75% — Wastani {avg_conf:.1f}%)**\n\n"
+                f"⏰ **Enter at {entry_time_str} ({tz_short})**"
+            )
+        elif len(qualified_sell) == len(ALL_MODES):
+            avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
+            st.error(
+                f"🔴 **SIGNAL KUU: SELL (3/3 MODES ≥ 75% — Wastani {avg_conf:.1f}%)**\n\n"
+                f"⏰ **Enter at {entry_time_str} ({tz_short})**"
+            )
         else:
-            st.info(
-                f"⚖️ **CONSENSUS: HAKUNA MAKUBALIANO YA PAMOJA** (BUY: {buy_count}, SELL: {sell_count}) — "
-                f"Angalia maelezo ya kila mode hapa chini."
+            st.warning(
+                f"🟡 **HAKUNA SIGNAL KUU YA BUY/SELL (WAIT)**\n\n"
+                f"Inahitajika **modes zote 3** ziwe na angalau **{MIN_CONFIDENCE:.0f}%** na **mwelekeo mmoja** "
+                f"(BUY ≥75%: {len(qualified_buy)}/3 | SELL ≥75%: {len(qualified_sell)}/3)."
             )
 
         for mode_name in ALL_MODES:
-            render_mode_card(mode_name, selected_clean_pair, results_by_mode[mode_name], entry_time_str, tz_short)
+            render_mode_card(
+                mode_name,
+                selected_clean_pair,
+                results_by_mode[mode_name],
+                evals_by_mode[mode_name],
+                entry_time_str,
+                tz_short,
+            )
 
 
 if st.session_state.logged_in_user:
