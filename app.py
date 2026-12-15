@@ -1,5 +1,10 @@
 import hashlib
+import random
+import smtplib
+import sqlite3
 from datetime import datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
 from zoneinfo import ZoneInfo
 import streamlit as st
 from signals import get_signal
@@ -11,6 +16,7 @@ st.set_page_config(
 )
 
 MIN_CONFIDENCE = 50.0
+DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
 
 # Orodha ya Timezone zinazoweza kuchaguliwa na mtumiaji
 TIMEZONE_OPTIONS = {
@@ -117,8 +123,194 @@ PAIR_MAP = {
 ALL_MODES = ["BALANCED", "TREND", "BREAKOUT"]
 
 
+def hash_secret(value: str) -> str:
+    return hashlib.sha256(value.strip().encode("utf-8")).hexdigest()
+
+
+def get_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                full_name TEXT NOT NULL,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                otp_hash TEXT,
+                otp_expires_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+
+
+def send_otp_email(recipient_email: str, full_name: str, otp_code: str) -> tuple[bool, str]:
+    try:
+        sender_email = st.secrets["SMTP_EMAIL"]
+        sender_password = st.secrets["SMTP_PASSWORD"]
+    except Exception:
+        return False, "Mfumo wa kutuma email bado haujawekwa kwenye Streamlit Secrets (SMTP_EMAIL / SMTP_PASSWORD)."
+
+    msg = EmailMessage()
+    msg["Subject"] = "Kimm Trader - Msimbo wa Kurejesha Password (OTP)"
+    msg["From"] = f"Kimm Trader <{sender_email}>"
+    msg["To"] = recipient_email
+    msg.set_content(
+        f"Habari {full_name},\n\n"
+        f"Msimbo wako (OTP) wa kubadili password kwenye Kimm Trader ni: {otp_code}\n\n"
+        f"Msimbo huu utaisha muda wake baada ya dakika 10.\n"
+        f"Kama hukuomba kubadili password, puuzia ujumbe huu."
+    )
+
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+            smtp.login(sender_email, sender_password)
+            smtp.send_message(msg)
+        return True, "Msimbo (OTP) umetumwa kwenye email yako! Angalia Inbox au Spam."
+    except Exception as e:
+        return False, f"Imeshindwa kutuma email: {e}"
+
+
+def create_user(username: str, full_name: str, email: str, password: str) -> tuple[bool, str]:
+    clean_user = username.strip().lower()
+    clean_name = full_name.strip() or clean_user
+    clean_email = email.strip().lower()
+
+    if not clean_user or not clean_email or not password:
+        return False, "Username, email, na password vinahitajika."
+    if " " in clean_user:
+        return False, "Username isiruhusu nafasi tupu."
+    if "@" not in clean_email or "." not in clean_email:
+        return False, "Tafadhali weka email iliyo sahihi."
+    if len(password) < 4:
+        return False, "Password iwe na angalau herufi 4."
+
+    with get_connection() as conn:
+        existing_user = conn.execute(
+            "SELECT username FROM users WHERE username = ?",
+            (clean_user,),
+        ).fetchone()
+        if existing_user:
+            return False, "Username hiyo tayari imesajiliwa. Chagua nyingine."
+
+        existing_email = conn.execute(
+            "SELECT email FROM users WHERE email = ?",
+            (clean_email,),
+        ).fetchone()
+        if existing_email:
+            return False, "Email hiyo tayari imeshasajiliwa."
+
+        conn.execute(
+            """
+            INSERT INTO users (username, full_name, email, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                clean_user,
+                clean_name,
+                clean_email,
+                hash_secret(password),
+                datetime.utcnow().isoformat(),
+            ),
+        )
+        conn.commit()
+
+    return True, "Usajili umekamilika na kuhifadhiwa!"
+
+
+def get_user(username: str) -> dict | None:
+    clean_user = username.strip().lower()
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT username, full_name, email, password_hash, otp_hash, otp_expires_at FROM users WHERE username = ?",
+            (clean_user,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_email(email: str) -> dict | None:
+    clean_email = email.strip().lower()
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT username, full_name, email, password_hash, otp_hash, otp_expires_at FROM users WHERE email = ?",
+            (clean_email,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def verify_login(username_or_email: str, password: str) -> dict | None:
+    identifier = username_or_email.strip().lower()
+    user = get_user_by_email(identifier) if "@" in identifier else get_user(identifier)
+    if user and user["password_hash"] == hash_secret(password):
+        return user
+    return None
+
+
+def request_password_otp(email: str) -> tuple[bool, str]:
+    clean_email = email.strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return False, "Tafadhali weka email yako iliyo sahihi."
+
+    user = get_user_by_email(clean_email)
+    if not user:
+        return False, "Hakuna akaunti iliyosajiliwa na email hiyo."
+
+    otp_code = f"{random.randint(100000, 999999)}"
+    expires_at = (datetime.utcnow() + timedelta(minutes=10)).isoformat()
+
+    sent, msg = send_otp_email(clean_email, user["full_name"], otp_code)
+    if not sent:
+        return False, msg
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET otp_hash = ?, otp_expires_at = ? WHERE email = ?",
+            (hash_secret(otp_code), expires_at, clean_email),
+        )
+        conn.commit()
+
+    return True, msg
+
+
+def reset_password_with_otp(email: str, otp_code: str, new_password: str) -> tuple[bool, str]:
+    clean_email = email.strip().lower()
+    clean_otp = otp_code.strip()
+
+    if not clean_email or not clean_otp or not new_password:
+        return False, "Tafadhali jaza email, msimbo (OTP), na password mpya."
+    if len(new_password) < 4:
+        return False, "Password mpya iwe na angalau herufi 4."
+
+    user = get_user_by_email(clean_email)
+    if not user:
+        return False, "Akaunti yenye email hiyo haipo."
+    if not user.get("otp_hash") or not user.get("otp_expires_at"):
+        return False, "Bonyeza kwanza 'Tuma Msimbo (OTP)' kupata msimbo kwenye email."
+
+    if datetime.utcnow() > datetime.fromisoformat(user["otp_expires_at"]):
+        return False, "Msimbo (OTP) umeisha muda wake (dakika 10). Omba mwingine."
+
+    if user["otp_hash"] != hash_secret(clean_otp):
+        return False, "Msimbo (OTP) ulioingiza si sahihi."
+
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ?, otp_hash = NULL, otp_expires_at = NULL WHERE email = ?",
+            (hash_secret(new_password), clean_email),
+        )
+        conn.commit()
+
+    return True, "Password imebadilishwa kikamilifu! Sasa unaweza kuingia (Login)."
+
+
 def resolve_ticker(user_pair: str) -> str:
-    """Inabadilisha jina safi la pair (mfano USDJPY) kwenda muundo wa yfinance nyuma ya pazia."""
     cleaned = user_pair.strip().upper().replace("/", "")
     if cleaned in PAIR_MAP:
         return PAIR_MAP[cleaned]
@@ -127,12 +319,7 @@ def resolve_ticker(user_pair: str) -> str:
     return cleaned
 
 
-def hash_password(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
-
-
 def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
-    """Inakagua kama mode imefikia angalau min_conf (50%) na ina mwelekeo halali (BUY/SELL)."""
     raw_dir = str(res.get("direction", "NO DATA")).upper()
     try:
         percent = float(res.get("percent", 0) or 0)
@@ -150,8 +337,7 @@ def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
     }
 
 
-if "users" not in st.session_state:
-    st.session_state.users = {}
+init_db()
 
 if "logged_in_user" not in st.session_state:
     st.session_state.logged_in_user = None
@@ -164,55 +350,82 @@ def show_auth_screen():
     st.markdown(LOGO_HTML, unsafe_allow_html=True)
     st.caption("Jisajili kama wewe ni mgeni, au ingia kama tayari una akaunti")
 
-    tab_login, tab_register = st.tabs(["🔐 Login (Ingia)", "📝 Register (Jisajili)"])
+    tab_login, tab_register, tab_recover = st.tabs([
+        "🔐 Login (Ingia)",
+        "📝 Register (Jisajili)",
+        "📧 Sahau Password",
+    ])
 
     with tab_login:
         with st.form("login_form"):
-            username = st.text_input("Username").strip().lower()
+            identifier = st.text_input("Username au Email").strip().lower()
             password = st.text_input("Password", type="password")
             submitted = st.form_submit_button("Ingia", type="primary", use_container_width=True)
 
             if submitted:
-                user_data = st.session_state.users.get(username)
-                if not username or not password:
-                    st.error("Tafadhali jaza username na password.")
-                elif user_data and user_data["password_hash"] == hash_password(password):
-                    st.session_state.logged_in_user = username
-                    st.session_state.active_page = "Home"
-                    st.success("Umeingia kwa mafanikio!")
-                    st.rerun()
+                if not identifier or not password:
+                    st.error("Tafadhali jaza username/email na password.")
                 else:
-                    st.error("Username au password si sahihi. Kama huna akaunti, jisajili kwenye tab ya Register.")
+                    user = verify_login(identifier, password)
+                    if user:
+                        st.session_state.logged_in_user = user["username"]
+                        st.session_state.active_page = "Home"
+                        st.success("Umeingia kwa mafanikio!")
+                        st.rerun()
+                    else:
+                        st.error("Taarifa ulizoingiza si sahihi. Kama huna akaunti, jisajili kwenye tab ya Register.")
 
     with tab_register:
-        st.write("Tengeneza akaunti yako hapa chini ili uweze kuingia:")
+        st.write("Tengeneza akaunti yako hapa chini:")
         with st.form("register_form"):
             full_name = st.text_input("Jina Kamili (Hiari)").strip()
             new_username = st.text_input("Chagua Username").strip().lower()
+            email = st.text_input("Email Yako (itatumika kurejesha password)").strip().lower()
             new_password = st.text_input("Tengeneza Password (angalau herufi 4)", type="password")
             confirm_password = st.text_input("Thibitisha Password", type="password")
             reg_submitted = st.form_submit_button("Jisajili", type="primary", use_container_width=True)
 
             if reg_submitted:
-                if not new_username or not new_password:
-                    st.error("Username na password vinahitajika.")
-                elif " " in new_username:
-                    st.error("Username isiruhusu nafasi tupu.")
-                elif new_username in st.session_state.users:
-                    st.error("Username hiyo tayari imetumika. Chagua nyingine.")
-                elif len(new_password) < 4:
-                    st.error("Password iwe na angalau herufi 4.")
-                elif new_password != confirm_password:
+                if new_password != confirm_password:
                     st.error("Password mbili hazifanani.")
                 else:
-                    st.session_state.users[new_username] = {
-                        "name": full_name if full_name else new_username,
-                        "password_hash": hash_password(new_password),
-                    }
-                    st.session_state.logged_in_user = new_username
-                    st.session_state.active_page = "Home"
-                    st.success("Usajili umekamilika! Karibu Kimm Trader.")
-                    st.rerun()
+                    ok, msg = create_user(new_username, full_name, email, new_password)
+                    if ok:
+                        st.session_state.logged_in_user = new_username
+                        st.session_state.active_page = "Home"
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+    with tab_recover:
+        st.write("**Hatua ya 1:** Weka email uliyojisajilia nayo ili utumiwe msimbo (OTP).")
+        rec_email = st.text_input("Email yako", key="recover_email_input").strip().lower()
+
+        if st.button("📨 Tuma Msimbo (OTP) Kwenye Email", use_container_width=True):
+            ok, msg = request_password_otp(rec_email)
+            if ok:
+                st.success(msg)
+            else:
+                st.error(msg)
+
+        st.divider()
+        st.write("**Hatua ya 2:** Ingiza msimbo uliopokea kwenye email na password mpya.")
+        with st.form("recover_form"):
+            otp_input = st.text_input("Msimbo (OTP wa tarakimu 6)").strip()
+            rec_new_pass = st.text_input("Password Mpya (angalau herufi 4)", type="password")
+            rec_confirm_pass = st.text_input("Thibitisha Password Mpya", type="password")
+            rec_submitted = st.form_submit_button("Badili Password", type="primary", use_container_width=True)
+
+            if rec_submitted:
+                if rec_new_pass != rec_confirm_pass:
+                    st.error("Password mpya mbili hazifanani.")
+                else:
+                    ok, msg = reset_password_with_otp(rec_email, otp_input, rec_new_pass)
+                    if ok:
+                        st.success(msg)
+                    else:
+                        st.error(msg)
 
 
 def render_mode_card(mode_name: str, pair_label: str, res: dict, mode_eval: dict, entry_time_str: str, tz_short: str):
@@ -284,7 +497,6 @@ def show_home_page(display_name: str):
 
 
 def show_signals_page():
-    # Kisanduku cha kutafuta pair haraka
     search_query = st.text_input(
         "🔍 Tafuta Pair (andika jina la pair mfano: USDJPY, EURUSD, GBP, XAUUSD)",
         placeholder="Andika hapa kutafuta pair...",
@@ -329,7 +541,6 @@ def show_signals_page():
 
         yahoo_ticker = resolve_ticker(selected_clean_pair)
 
-        # Muda wa sasa na muda wa kuingia (kwa sheria ya sekunde 15+ za kujiandaa)
         now_user_tz = datetime.now(user_tz)
         minutes_to_add = 2 if now_user_tz.second >= 45 else 1
         entry_user_tz = (now_user_tz + timedelta(minutes=minutes_to_add)).replace(second=0, microsecond=0)
@@ -358,7 +569,6 @@ def show_signals_page():
             f"Modes zilizofikisha ≥{MIN_CONFIDENCE:.0f}%: **{len(qualified_modes)}/3**"
         )
 
-        # Signal kuu hutoka tu endapo modes ZOTE 3 zimefikisha >= 50% na zina mwelekeo mmoja
         if len(qualified_buy) == len(ALL_MODES):
             avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
             st.success(
@@ -391,7 +601,8 @@ def show_signals_page():
 
 def show_main_app():
     current_user = st.session_state.logged_in_user
-    display_name = st.session_state.users.get(current_user, {}).get("name", current_user)
+    user_record = get_user(current_user)
+    display_name = user_record["full_name"] if user_record else current_user
 
     top_left, top_right = st.columns([3, 1])
     with top_left:
@@ -404,7 +615,6 @@ def show_main_app():
             st.session_state.active_page = "Home"
             st.rerun()
 
-    # Menu kuu ya kuchagua kati ya Home na Signals
     menu_choice = st.radio(
         "Menu",
         ["Home", "Signals"],
