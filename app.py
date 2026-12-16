@@ -713,7 +713,7 @@ def show_signals_page():
     with col1:
         interval = st.selectbox(
             "Timeframe ya Uchambuzi",
-            ["1m","3m" "5m", "15m", "1h", "4h", "1d"],
+            ["1m","3m", "5m", "15m", "1h", "4h", "1d"],
             index=0,
         )
     with col2:
