@@ -534,7 +534,7 @@ def show_signals_page():
     tz_name = TIMEZONE_OPTIONS[selected_tz_label]
     user_tz = ZoneInfo(tz_name)
 
-    if st.button("Angalia Signal (Modes Zote)", type="primary", use_container_width=True):
+    if st.button("Angalia Signal (Kila Mode)", type="primary", use_container_width=True):
         if not selected_clean_pair:
             st.error("Tafadhali tafuta au chagua pair kwanza.")
             return
@@ -552,45 +552,41 @@ def show_signals_page():
         results_by_mode = {}
         evals_by_mode = {}
 
-        with st.spinner(f"Inachambua {selected_clean_pair} kwenye modes zote 3..."):
+        with st.spinner(f"Inachambua {selected_clean_pair} kwa kila mode..."):
             for m in ALL_MODES:
                 res = get_signal(yahoo_ticker, interval=interval, mode=m)
                 results_by_mode[m] = res
                 evals_by_mode[m] = evaluate_mode(res, min_conf=MIN_CONFIDENCE)
 
-        qualified_modes = [e for e in evals_by_mode.values() if e["qualified"]]
-        qualified_buy = [m for m, e in evals_by_mode.items() if e["qualified"] and e["decision"] == "BUY"]
-        qualified_sell = [m for m, e in evals_by_mode.items() if e["qualified"] and e["decision"] == "SELL"]
-
         st.subheader(f"📊 Matokeo ya {selected_clean_pair} ({interval})")
         st.caption(
             f"Imeangaliwa saa **{checked_time_str} ({tz_short})** • "
-            f"Kiwango cha uamuzi kwa kila mode: **≥ {MIN_CONFIDENCE:.0f}%** • "
-            f"Modes zilizofikisha ≥{MIN_CONFIDENCE:.0f}%: **{len(qualified_modes)}/3**"
+            f"Kila mode inajitegemea (kiwango cha chini: **≥ {MIN_CONFIDENCE:.0f}%**) • "
+            f"Rejea kuu iliyozoeleka: **BALANCED**"
         )
 
-        if len(qualified_buy) == len(ALL_MODES):
-            avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
+        # Muhtasari wa haraka wa BALANCED (mode uliyozoea kuitumia)
+        bal_eval = evals_by_mode["BALANCED"]
+        if bal_eval["qualified"] and bal_eval["decision"] == "BUY":
             st.success(
-                f"🟢 **SIGNAL KUU: BUY (3/3 MODES ≥ {MIN_CONFIDENCE:.0f}% — Wastani {avg_conf:.1f}%)**\n\n"
+                f"🟢 **BALANCED (Rejea Kuu): BUY** — Nguvu **{bal_eval['percent']:.1f}%** • "
                 f"⏰ **Enter at {entry_time_str} ({tz_short})**"
             )
-        elif len(qualified_sell) == len(ALL_MODES):
-            avg_conf = sum(evals_by_mode[m]["percent"] for m in ALL_MODES) / len(ALL_MODES)
+        elif bal_eval["qualified"] and bal_eval["decision"] == "SELL":
             st.error(
-                f"🔴 **SIGNAL KUU: SELL (3/3 MODES ≥ {MIN_CONFIDENCE:.0f}% — Wastani {avg_conf:.1f}%)**\n\n"
+                f"🔴 **BALANCED (Rejea Kuu): SELL** — Nguvu **{bal_eval['percent']:.1f}%** • "
                 f"⏰ **Enter at {entry_time_str} ({tz_short})**"
             )
         else:
-            st.warning(
-                f"🟡 **HAKUNA SIGNAL KUU YA BUY/SELL (WAIT)**\n\n"
-                f"Inahitajika **modes zote 3** ziwe na angalau **{MIN_CONFIDENCE:.0f}%** na **mwelekeo mmoja** "
-                f"(BUY ≥{MIN_CONFIDENCE:.0f}%: {len(qualified_buy)}/3 | SELL ≥{MIN_CONFIDENCE:.0f}%: {len(qualified_sell)}/3)."
+            st.info(
+                f"ℹ️ **BALANCED (Rejea Kuu):** Hali ya sasa ni **{bal_eval['raw_direction']} ({bal_eval['percent']:.1f}%)** "
+                f"(chini ya {MIN_CONFIDENCE:.0f}%). Angalia kadi za modes nyingine hapa chini."
             )
 
         for mode_name in ALL_MODES:
+            label_title = f"{mode_name} ⭐ (Rejea Kuu)" if mode_name == "BALANCED" else mode_name
             render_mode_card(
-                mode_name,
+                label_title,
                 selected_clean_pair,
                 results_by_mode[mode_name],
                 evals_by_mode[mode_name],
