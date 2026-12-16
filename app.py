@@ -10,6 +10,13 @@ import streamlit as st
 from signals import get_signal
 import json
 import urllib.request
+import pandas as pd
+import yfinance as yf
+import base64
+import io
+import numpy as np
+from PIL import Image
+import streamlit.components.v1 as components
 
 st.set_page_config(
     page_title="Kimm Trader",
@@ -318,35 +325,203 @@ def resolve_ticker(user_pair: str) -> str:
         return PAIR_MAP[cleaned]
     if len(cleaned) == 6 and cleaned.isalpha():
         return f"{cleaned}=X"
-    return cleaned
+    return cleaned  
+@st.cache_data(ttl=120, show_spinner=False)
+def compute_support_resistance(ticker: str, interval: str, lookback: int = 25, near_pct: float = 0.002) -> dict:
+    """Huhesabu Support na Resistance ya karibu kutoka kwenye data ya mishumaa ya yfinance."""
+    period_map = {
+        "1m": "2d",
+        "3m": "5d",
+        "5m": "5d",
+        "15m": "10d",
+        "1h": "1mo",
+        "4h": "3mo",
+        "1d": "6mo",
+    }
+    period = period_map.get(interval, "5d")
+
+    try:
+        df = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=False)
+        if df is None or df.empty:
+            return {"support": None, "resistance": None, "current": None, "zone": "UNKNOWN", "detail": "S&R haikupatikana."}
+
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = [col[0] for col in df.columns]
+
+        recent = df.tail(lookback)
+        if len(recent) < 5:
+            return {"support": None, "resistance": None, "current": None, "zone": "UNKNOWN", "detail": "Mishumaa michache kwa S&R."}
+
+        support = float(recent["Low"].min())
+        resistance = float(recent["High"].max())
+        current = float(recent["Close"].iloc[-1])
+
+        if support <= 0 or resistance <= 0 or resistance <= support:
+            return {"support": support, "resistance": resistance, "current": current, "zone": "UNKNOWN", "detail": "Viwango vya S&R haviko wazi."}
+
+        near_sup = current <= support * (1.0 + near_pct)
+        near_res = current >= resistance * (1.0 - near_pct)
+
+        if near_sup:
+            zone = "NEAR_SUPPORT"
+            detail = f"Bei ipo karibu na Support ({support:.5f}) | Resistance: {resistance:.5f}"
+        elif near_res:
+            zone = "NEAR_RESISTANCE"
+            detail = f"Bei ipo karibu na Resistance ({resistance:.5f}) | Support: {support:.5f}"
+        else:
+            zone = "MID_RANGE"
+            detail = f"Bei ipo kati ya Support ({support:.5f}) na Resistance ({resistance:.5f})"
+
+        return {
+            "support": support,
+            "resistance": resistance,
+            "current": current,
+            "zone": zone,
+            "detail": detail,
+        }
+    except Exception:
+        return {"support": None, "resistance": None, "current": None, "zone": "UNKNOWN", "detail": "Hitilafu kuvuta data ya S&R."}
 
 
-def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE) -> dict:
+def analyze_chart_image(image_source) -> dict:
+    """Huchambua picha ya chati ya Pocket Option na kutoa mwelekeo na S&R ya picha."""
+    try:
+        if isinstance(image_source, Image.Image):
+            img = image_source.convert("RGB")
+        else:
+            img = Image.open(image_source).convert("RGB")
+
+        img_small = img.resize((160, 100))
+        arr = np.asarray(img_small, dtype=np.float32)
+
+        r = arr[:, :, 0]
+        g = arr[:, :, 1]
+        b = arr[:, :, 2]
+
+        green_mask = (g > r + 18) & (g > b + 12)
+        red_mask = (r > g + 18) & (r > b + 12)
+
+        green_count = float(np.sum(green_mask))
+        red_count = float(np.sum(red_mask))
+        total_colored = max(1.0, green_count + red_count)
+
+        green_ratio = green_count / total_colored
+        red_ratio = red_count / total_colored
+
+        left_cols = arr[:, :50, :].mean(axis=(0, 2))
+        right_cols = arr[:, 110:, :].mean(axis=(0, 2))
+        slope_diff = float(right_cols.mean() - left_cols.mean())
+
+        colored_y, _ = np.where(green_mask | red_mask)
+        if len(colored_y) > 0:
+            top_y = float(np.percentile(colored_y, 10))
+            bottom_y = float(np.percentile(colored_y, 90))
+            latest_y = float(colored_y[-1])
+        else:
+            top_y, bottom_y, latest_y = 20.0, 80.0, 50.0
+
+        resistance_level = round(max(1.0, 100.0 - top_y), 1)
+        support_level = round(max(1.0, 100.0 - bottom_y), 1)
+        price_pos = round(max(1.0, 100.0 - latest_y), 1)
+
+        if price_pos <= 25.0:
+            zone = "NEAR_SUPPORT"
+            sr_detail = f"Chati inaonyesha bei ipo karibu na Support ya chini (Zone {support_level}/100)"
+        elif price_pos >= 75.0:
+            zone = "NEAR_RESISTANCE"
+            sr_detail = f"Chati inaonyesha bei ipo karibu na Resistance ya juu (Zone {resistance_level}/100)"
+        else:
+            zone = "MID_RANGE"
+            sr_detail = f"Bei ipo katikati ya Support ({support_level}) na Resistance ({resistance_level})"
+
+        score_buy = (green_ratio - red_ratio) * 60.0 + (slope_diff * 0.4)
+        if score_buy >= 4.0:
+            direction = "BUY"
+            percent = min(92.0, max(54.0, 55.0 + abs(score_buy)))
+        elif score_buy <= -4.0:
+            direction = "SELL"
+            percent = min(92.0, max(54.0, 55.0 + abs(score_buy)))
+        else:
+            direction = "NEUTRAL"
+            percent = max(35.0, min(49.0, 42.0 + abs(score_buy)))
+
+        return {
+            "ok": True,
+            "direction": direction,
+            "percent": round(percent, 1),
+            "price": price_pos,
+            "stop_loss": round(max(1.0, price_pos - 12.0), 1) if direction == "BUY" else round(min(99.0, price_pos + 12.0), 1),
+            "take_profit": round(min(99.0, price_pos + 18.0), 1) if direction == "BUY" else round(max(1.0, price_pos - 18.0), 1),
+            "rsi": round(min(85.0, max(15.0, 50.0 + (green_ratio - red_ratio) * 35.0)), 1),
+            "adx": round(min(60.0, max(15.0, 22.0 + abs(green_ratio - red_ratio) * 40.0)), 1),
+            "reason": f"Live Camera Chart Scan (Green {green_ratio*100:.0f}% vs Red {red_ratio*100:.0f}%)",
+            "votes": {
+                "Candle Color Balance": "BUY" if green_ratio > red_ratio else ("SELL" if red_ratio > green_ratio else "NEUTRAL"),
+                "Chart Slope": "BUY" if slope_diff > 1.0 else ("SELL" if slope_diff < -1.0 else "NEUTRAL"),
+                "Chart S&R Zone": zone,
+            },
+            "sr_info": {
+                "support": support_level,
+                "resistance": resistance_level,
+                "current": price_pos,
+                "zone": zone,
+                "detail": sr_detail,
+            },
+        }
+    except Exception as e:
+        return {"ok": False, "error": f"Imeshindwa kuchambua picha ya chati: {e}"}             
+
+def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE, mode: str = "BALANCED", sr_info: dict | None = None) -> dict:
     raw_dir = str(res.get("direction", "NO DATA")).upper()
     try:
-        percent = float(res.get("percent", 0) or 0)
+        base_percent = float(res.get("percent", 0) or 0)
     except (TypeError, ValueError):
-        percent = 0.0
+        base_percent = 0.0
 
-    qualified = raw_dir in ("BUY", "SELL") and percent >= min_conf
+    adjusted_percent = base_percent
+    sr_notes = []
+    zone = (sr_info or {}).get("zone", "UNKNOWN")
+    mode_upper = (mode or "BALANCED").upper()
+
+    if raw_dir in ("BUY", "SELL") and zone != "UNKNOWN":
+        if mode_upper == "BALANCED":
+            if (raw_dir == "BUY" and zone == "NEAR_SUPPORT") or (raw_dir == "SELL" and zone == "NEAR_RESISTANCE"):
+                adjusted_percent = min(99.0, base_percent + 8.0)
+                sr_notes.append("S&R inaunga mkono (+8%)")
+            elif (raw_dir == "BUY" and zone == "NEAR_RESISTANCE") or (raw_dir == "SELL" and zone == "NEAR_SUPPORT"):
+                adjusted_percent = max(0.0, base_percent - 12.0)
+                sr_notes.append("Tahadhari: bei ipo kwenye ukuta wa S&R unaopinga (-12%)")
+        elif mode_upper == "TREND":
+            if (raw_dir == "BUY" and zone == "NEAR_RESISTANCE") or (raw_dir == "SELL" and zone == "NEAR_SUPPORT"):
+                adjusted_percent = max(0.0, base_percent - 10.0)
+                sr_notes.append("Trend ina ukuta wa S&R mbele (-10%)")
+            elif zone == "MID_RANGE":
+                adjusted_percent = min(99.0, base_percent + 4.0)
+                sr_notes.append("Nafasi nzuri ya mwendo (+4%)")
+        elif mode_upper == "BREAKOUT":
+            if (raw_dir == "BUY" and zone == "NEAR_RESISTANCE") or (raw_dir == "SELL" and zone == "NEAR_SUPPORT"):
+                adjusted_percent = min(99.0, base_percent + 7.0)
+                sr_notes.append("Karibu na kuvunja kiwango cha Breakout (+7%)")
+            elif zone == "MID_RANGE":
+                adjusted_percent = max(0.0, base_percent - 5.0)
+                sr_notes.append("Bado ipo katikati ya range (-5%)")
+
+    qualified = raw_dir in ("BUY", "SELL") and adjusted_percent >= min_conf
     decision = raw_dir if qualified else f"BELOW {min_conf:.0f}% / NO DECISION"
+
+    base_reason = str(res.get("reason", "") or "").strip()
+    sr_text = " • ".join(sr_notes)
+    combined_reason = f"{base_reason} | {sr_text}".strip(" |") if sr_text else base_reason
+
     return {
         "raw_direction": raw_dir,
-        "percent": percent,
+        "percent": adjusted_percent,
+        "base_percent": base_percent,
         "qualified": qualified,
         "decision": decision,
-        "reason": res.get("reason", ""),
+        "reason": combined_reason,
+        "sr_detail": (sr_info or {}).get("detail", "S&R haikupatikana."),
     }
-
-
-init_db()
-
-if "logged_in_user" not in st.session_state:
-    st.session_state.logged_in_user = None
-
-if "active_page" not in st.session_state:
-    st.session_state.active_page = "Home"
-
 
 def show_auth_screen():
     st.markdown(LOGO_HTML, unsafe_allow_html=True)
@@ -430,12 +605,64 @@ def show_auth_screen():
                         st.error(msg)
 
 
-def render_mode_card(mode_name: str, pair_label: str, res: dict, mode_eval: dict, entry_time_str: str, tz_short: str):
+def render_mode_card(
+    mode_name: str,
+    pair_label: str,
+    res: dict,
+    mode_eval: dict,
+    entry_time_str: str,
+    tz_short: str,
+    sr_info: dict | None = None,
+):
     qualified = mode_eval["qualified"]
     decision = mode_eval["decision"]
     raw_dir = mode_eval["raw_direction"]
     percent = mode_eval["percent"]
     reason = mode_eval["reason"]
+
+    with st.container(border=True):
+        st.markdown(f"### ⚙️ Mode: **{mode_name}**")
+
+        if qualified and decision == "BUY":
+            st.success(
+                f"🟢 **UAMUZI: BUY** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
+                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
+            )
+        elif qualified and decision == "SELL":
+            st.error(
+                f"🔴 **UAMUZI: SELL** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
+                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
+            )
+        else:
+            st.warning(
+                f"🟡 **UAMUZI: HAKUNA (Chini ya {MIN_CONFIDENCE:.0f}%)** — "
+                f"Hali ya sasa: **{raw_dir} ({percent:.1f}%)** • {reason}"
+            )
+
+        if res.get("price") is not None:
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Bei ya Sasa", res["price"])
+            c2.metric("Stop Loss (SL)", res["stop_loss"] if res["stop_loss"] is not None else "-")
+            c3.metric("Take Profit (TP)", res["take_profit"] if res["take_profit"] is not None else "-")
+
+            c4, c5 = st.columns(2)
+            c4.metric("RSI (14)", res.get("rsi", "-"))
+            c5.metric("ADX (14)", res.get("adx", "-"))
+
+        if sr_info and sr_info.get("support") is not None and sr_info.get("resistance") is not None:
+            s1, s2 = st.columns(2)
+            s1.metric("Support (S&R)", f"{sr_info['support']:.5f}")
+            s2.metric("Resistance (S&R)", f"{sr_info['resistance']:.5f}")
+            st.caption(f"🧭 {sr_info.get('detail', '')}")
+
+        votes = res.get("votes", {})
+        if votes:
+            with st.expander(f"Ona kura za viashiria ({mode_name})"):
+                st.dataframe(
+                    [{"Indicator / Strategy": k, "Signal": v} for k, v in votes.items()],
+                    use_container_width=True,
+                    hide_index=True,
+                )
 
     with st.container(border=True):
         st.markdown(f"### ⚙️ Mode: **{mode_name}**")
@@ -728,6 +955,159 @@ def show_signals_page():
 
     if selected_clean_pair:
         render_news_alert_and_calendar(selected_clean_pair, user_tz)
+        scan_source = st.radio(
+        "Chanzo cha Uchambuzi",
+        ["Soko la Kawaida (Auto Ticker)", "Pocket Option Live Camera Auto-Scan"],
+        horizontal=True,
+    )
+
+    if scan_source == "Pocket Option Live Camera Auto-Scan":
+        st.info("📹 Kamera itafunguka moja kwa moja na kunasa frame za chati ya Pocket Option kiotomatiki ili kutoa signal.")
+
+        auto_interval_sec = st.slider("Muda wa kujinasa frame kiotomatiki (sekunde)", min_value=2, max_value=10, value=4)
+        live_enabled = st.toggle("Washa Live Auto-Capture", value=True)
+
+        live_camera_html = f"""
+        <div style="display:flex;flex-direction:column;gap:10px;align-items:center;background:#0f172a;padding:12px;border-radius:12px;border:1px solid #334155;">
+            <video id="poVideo" autoplay playsinline muted style="width:100%;max-width:480px;border-radius:8px;background:#000;"></video>
+            <canvas id="poCanvas" width="320" height="200" style="display:none;"></canvas>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
+                <button type="button" onclick="captureAndSend()" style="padding:8px 14px;border-radius:8px;border:none;background:#10b981;color:#fff;font-weight:700;cursor:pointer;">
+                    ⚡ Scan Frame Sasa
+                </button>
+                <button type="button" onclick="toggleTimer()" id="timerBtn" style="padding:8px 14px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;cursor:pointer;">
+                    ⏸️ Sitisha Auto
+                </button>
+            </div>
+            <div id="camStatus" style="font-size:12px;color:#94a3b8;">Inaandaa kamera...</div>
+        </div>
+
+        <script>
+            const video = document.getElementById("poVideo");
+            const canvas = document.getElementById("poCanvas");
+            const ctx = canvas.getContext("2d");
+            const statusEl = document.getElementById("camStatus");
+            const timerBtn = document.getElementById("timerBtn");
+
+            let autoActive = {"true" if live_enabled else "false"};
+            let intervalMs = {int(auto_interval_sec) * 1000};
+            let timerId = null;
+            let lastSentHash = "";
+
+            async function startCamera() {{
+                try {{
+                    const stream = await navigator.mediaDevices.getUserMedia({{
+                        video: {{ facingMode: {{ ideal: "environment" }} }},
+                        audio: false
+                    }});
+                    video.srcObject = stream;
+                    statusEl.textContent = autoActive
+                        ? "Kamera imewaka • Auto-scan kila sekunde " + (intervalMs / 1000) + "..."
+                        : "Kamera imewaka • Bonyeza 'Scan Frame Sasa' au washa Auto.";
+                    startLoop();
+                }} catch (err) {{
+                    statusEl.textContent = "Imeshindwa kufungua kamera: " + err.message + " (Hakikisha unatumia HTTPS au localhost na umeruhusu kamera).";
+                }}
+            }}
+
+            function captureAndSend() {{
+                if (!video.videoWidth || !video.videoHeight) return;
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+                const base64Part = dataUrl.split(",")[1] || "";
+                if (!base64Part) return;
+
+                const sampleHash = base64Part.slice(0, 60) + "_" + base64Part.length;
+                if (sampleHash === lastSentHash) return;
+                lastSentHash = sampleHash;
+
+                const url = new URL(window.parent.location.href);
+                url.searchParams.set("po_frame", base64Part);
+                window.parent.history.replaceState({{}}, "", url.toString());
+                window.parent.dispatchEvent(new PopStateEvent("popstate"));
+                statusEl.textContent = "Frame imetumwa kuchakatwa (" + new Date().toLocaleTimeString() + ")...";
+            }}
+
+            function startLoop() {{
+                if (timerId) clearInterval(timerId);
+                if (autoActive) {{
+                    timerId = setInterval(captureAndSend, intervalMs);
+                }}
+            }}
+
+            function toggleTimer() {{
+                autoActive = !autoActive;
+                timerBtn.textContent = autoActive ? "⏸️ Sitisha Auto" : "▶️ Washa Auto";
+                statusEl.textContent = autoActive
+                    ? "Auto-scan imewashwa (" + (intervalMs / 1000) + "s)."
+                    : "Auto-scan imesitishwa.";
+                startLoop();
+            }}
+
+            startCamera();
+        </script>
+        """
+        components.html(live_camera_html, height=340)
+
+        frame_b64 = st.query_params.get("po_frame", "")
+        if frame_b64:
+            try:
+                raw_bytes = base64.b64decode(frame_b64)
+                img_io = io.BytesIO(raw_bytes)
+
+                now_user_tz = datetime.now(user_tz)
+                minutes_to_add = 2 if now_user_tz.second >= 45 else 1
+                entry_user_tz = (now_user_tz + timedelta(minutes=minutes_to_add)).replace(second=0, microsecond=0)
+
+                checked_time_str = now_user_tz.strftime("%H:%M:%S")
+                entry_time_str = entry_user_tz.strftime("%H:%M")
+                tz_short = now_user_tz.tzname() or tz_name
+
+                with st.spinner("Ina-scan frame ya chati ya Pocket Option na kuchambua Support & Resistance..."):
+                    chart_analysis = analyze_chart_image(img_io)
+
+                if not chart_analysis.get("ok"):
+                    st.error(chart_analysis.get("error", "Imeshindwa kuchambua frame ya chati."))
+                    return
+
+                sr_info = chart_analysis["sr_info"]
+                base_res = {
+                    "direction": chart_analysis["direction"],
+                    "percent": chart_analysis["percent"],
+                    "price": chart_analysis["price"],
+                    "stop_loss": chart_analysis["stop_loss"],
+                    "take_profit": chart_analysis["take_profit"],
+                    "rsi": chart_analysis["rsi"],
+                    "adx": chart_analysis["adx"],
+                    "reason": chart_analysis["reason"],
+                    "votes": chart_analysis["votes"],
+                }
+                results_by_mode = {m: dict(base_res) for m in ALL_MODES}
+                evals_by_mode = {
+                    m: evaluate_mode(results_by_mode[m], min_conf=MIN_CONFIDENCE, mode=m, sr_info=sr_info)
+                    for m in ALL_MODES
+                }
+
+                st.subheader(f"📊 Matokeo ya Live Camera Scan ({interval})")
+                st.caption(
+                    f"Ime-scan kiotomatiki saa **{checked_time_str} ({tz_short})** • "
+                    f"Kiwango cha chini: **≥ {MIN_CONFIDENCE:.0f}%**"
+                )
+
+                for mode_name in ALL_MODES:
+                    label_title = f"{mode_name} ⭐ (Rejea Kuu)" if mode_name == "BALANCED" else mode_name
+                    render_mode_card(
+                        label_title,
+                        selected_clean_pair,
+                        results_by_mode[mode_name],
+                        evals_by_mode[mode_name],
+                        entry_time_str,
+                        tz_short,
+                        sr_info=sr_info,
+                    )
+            except Exception as e:
+                st.warning(f"Inasubiri frame mpya iliyo kamili ({e})...")
+        return
 
     if st.button("SCAN SIGNAL", type="primary", use_container_width=True):
         if not selected_clean_pair:
