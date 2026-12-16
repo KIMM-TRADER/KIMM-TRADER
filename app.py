@@ -26,6 +26,8 @@ st.set_page_config(
 
 MIN_CONFIDENCE = 50.0
 DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
+if "logged_in_user" not in st.session_state:
+    st.session_state["logged_in_user"] = None
 
 # Orodha ya Timezone zinazoweza kuchaguliwa na mtumiaji
 TIMEZONE_OPTIONS = {
@@ -1204,7 +1206,7 @@ def show_main_app():
         show_signals_page()
 
 
-if st.session_state.logged_in_user:
+if st.session_state.get("logged_in_user"):
     show_main_app()
 else:
     show_auth_screen()
