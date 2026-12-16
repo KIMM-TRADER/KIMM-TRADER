@@ -8,6 +8,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import streamlit as st
 from signals import get_signal
+import json
+import urllib.request
 
 st.set_page_config(
     page_title="Kimm Trader",
@@ -494,8 +496,198 @@ def show_home_page(display_name: str):
     if st.button("🚀 Nenda Kwenye Signals", type="primary", use_container_width=True):
         st.session_state.active_page = "Signals"
         st.rerun()
+        import urllib.request
+import json
+
+HIGH_IMPACT_EVENTS = {
+    "nfp", "non-farm payrolls", "cpi", "consumer price index", "fomc",
+    "interest rate", "ecb", "boe", "boj", "gdp", "unemployment rate",
+    "retail sales", "pmi"
+}
 
 
+def extract_pair_currencies(pair_str: str) -> set[str]:
+    """Hutoa sarafu kuu (mfano USD, EUR, GBP, JPY) kutoka kwenye pair kama EUR/USD au XAUUSD."""
+    if not pair_str:
+        return set()
+    clean = pair_str.upper().replace("/", "").replace("-", "").replace("_", "").strip()
+    if clean.startswith("XAU"):
+        return {"XAU", "USD"}
+    if clean.startswith("XAG"):
+        return {"XAG", "USD"}
+    if len(clean) >= 6:
+        return {clean[:3], clean[3:6]}
+    return {clean}
+
+
+def normalize_impact(raw_impact: str, event_name: str = "") -> str:
+    """Hupanga uzito wa news kuwa High, Medium, au Low."""
+    imp = (raw_impact or "").strip().lower()
+    ev = (event_name or "").strip().lower()
+    if imp in {"high", "red", "3"} or any(k in ev for k in HIGH_IMPACT_EVENTS):
+        return "High"
+    if imp in {"medium", "orange", "2"}:
+        return "Medium"
+    return "Low"
+
+
+def impact_badge(level: str) -> str:
+    """Hutengeneza badge ya rangi kulingana na uzito wa news."""
+    if level == "High":
+        return (
+            "<span style='background:#dc2626;color:#fff;padding:2px 8px;"
+            "border-radius:999px;font-size:11px;font-weight:700;'>🔴 HIGH</span>"
+        )
+    if level == "Medium":
+        return (
+            "<span style='background:#d97706;color:#fff;padding:2px 8px;"
+            "border-radius:999px;font-size:11px;font-weight:700;'>🟠 MEDIUM</span>"
+        )
+    return (
+        "<span style='background:#16a34a;color:#fff;padding:2px 8px;"
+        "border-radius:999px;font-size:11px;font-weight:700;'>🟢 LOW</span>"
+    )
+
+
+def fetch_forex_calendar() -> list[dict]:
+    """Huvuta kalenda ya news ya siku kutoka faireconomy.media na kuwa na fallback salama."""
+    url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+    fallback_events = [
+        {"time_utc": "13:30", "currency": "USD", "impact": "High", "event": "CPI m/m"},
+        {"time_utc": "13:30", "currency": "USD", "impact": "High", "event": "Core CPI m/m"},
+        {"time_utc": "14:00", "currency": "EUR", "impact": "Medium", "event": "ECB Economic Bulletin"},
+        {"time_utc": "15:00", "currency": "GBP", "impact": "Medium", "event": "BOE MPC Member Speech"},
+        {"time_utc": "18:00", "currency": "USD", "impact": "High", "event": "FOMC Statement"},
+    ]
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        today_utc = datetime.now(ZoneInfo("UTC")).strftime("%Y-%m-%d")
+        parsed = []
+        for item in raw:
+            date_str = str(item.get("date", ""))
+            if today_utc and today_utc not in date_str:
+                continue
+            time_str = "00:00"
+            if "T" in date_str:
+                time_part = date_str.split("T", 1)[1]
+                time_str = time_part[:5]
+            parsed.append(
+                {
+                    "time_utc": time_str,
+                    "currency": str(item.get("country", "")).upper().strip(),
+                    "impact": str(item.get("impact", "Low")).strip(),
+                    "event": str(item.get("title", "")).strip(),
+                }
+            )
+        return parsed if parsed else fallback_events
+    except Exception:
+        return fallback_events
+
+def render_news_alert_and_calendar(selected_clean_pair: str, user_tz: ZoneInfo):
+    """Huonyesha onyo la news karibu na pair, kisha jedwali la rangi la news zote za siku."""
+    events = fetch_forex_calendar()
+    pair_currencies = extract_pair_currencies(selected_clean_pair)
+    now_user = datetime.now(user_tz)
+    tz_label = now_user.tzname() or str(user_tz)
+
+    localized_rows = []
+    upcoming_alerts = []
+
+    for ev in events:
+        try:
+            hh, mm = map(int, ev["time_utc"].split(":"))
+            ev_utc = datetime.now(ZoneInfo("UTC")).replace(
+                hour=hh, minute=mm, second=0, microsecond=0
+            )
+            ev_local = ev_utc.astimezone(user_tz)
+            diff_mins = (ev_local - now_user).total_seconds() / 60.0
+            saa_lokali = ev_local.strftime("%H:%M")
+        except Exception:
+            saa_lokali = ev["time_utc"]
+            diff_mins = None
+
+        level = normalize_impact(ev["impact"], ev["event"])
+        localized_rows.append(
+            {
+                "saa": saa_lokali,
+                "currency": ev["currency"],
+                "level": level,
+                "event": ev["event"],
+            }
+        )
+
+        # Tahadhari inapotokea habari ya pair husika ndani ya dakika 30 zijazo au dakika 15 zilizopita
+        if ev["currency"] in pair_currencies and diff_mins is not None:
+            if -15 <= diff_mins <= 30:
+                upcoming_alerts.append((ev, level, saa_lokali, int(round(diff_mins))))
+
+    for ev, level, saa_lokali, mins_left in upcoming_alerts:
+        if level == "High":
+            if mins_left > 0:
+                st.error(
+                    f"🔴 **HATARI KUBWA (HIGH NEWS — {ev['currency']}):** **{ev['event']}** "
+                    f"inakuja ndani ya **dakika {mins_left}** (saa **{saa_lokali} {tz_label}**)."
+                )
+            else:
+                st.error(
+                    f"🔴 **HATARI KUBWA (HIGH NEWS — {ev['currency']}):** **{ev['event']}** "
+                    f"imetoka takribani **dakika {abs(mins_left)}** zilizopita (saa **{saa_lokali} {tz_label}**)."
+                )
+        else:
+            st.warning(
+                f"🟠 **TAHADHARI YA NEWS ({level.upper()} — {ev['currency']}):** **{ev['event']}** "
+                f"saa **{saa_lokali} {tz_label}**."
+            )
+
+    with st.expander(f"📅 Forex Calendar — News Zote Za Leo ({tz_label})", expanded=True):
+        curr_filter = st.selectbox(
+            "Chuja kwa Sarafu (au acha ZOTE)",
+            ["ZOTE"] + sorted({r["currency"] for r in localized_rows if r["currency"]}),
+            index=0,
+        )
+        impact_filter = st.selectbox(
+            "Chuja kwa Uzito",
+            ["ZOTE", "High", "Medium", "Low"],
+            index=0,
+        )
+
+        filtered = [
+            r for r in localized_rows
+            if (curr_filter == "ZOTE" or r["currency"] == curr_filter)
+            and (impact_filter == "ZOTE" or r["level"] == impact_filter)
+        ]
+
+        if not filtered:
+            st.info("Hakuna news zinazolingana na chujio hilo kwa sasa.")
+            return
+
+        html_rows = []
+        for r in filtered:
+            row_bg = "#3b1219" if r["level"] == "High" else ("#33240b" if r["level"] == "Medium" else "#0f291e")
+            html_rows.append(
+                f"<tr style='background-color:{row_bg};border-bottom:1px solid rgba(255,255,255,0.08);'>"
+                f"<td style='padding:8px;font-weight:600;'>{r['saa']}</td>"
+                f"<td style='padding:8px;font-weight:700;'>{r['currency']}</td>"
+                f"<td style='padding:8px;'>{impact_badge(r['level'])}</td>"
+                f"<td style='padding:8px;'>{r['event']}</td>"
+                f"</tr>"
+            )
+
+        table_html = (
+            "<div style='overflow-x:auto;'>"
+            "<table style='width:100%;border-collapse:collapse;font-size:13px;'>"
+            "<thead><tr style='text-align:left;border-bottom:1px solid rgba(255,255,255,0.2);'>"
+            "<th style='padding:8px;'>Saa</th>"
+            "<th style='padding:8px;'>Sarafu</th>"
+            "<th style='padding:8px;'>Uzito</th>"
+            "<th style='padding:8px;'>Tukio</th>"
+            "</tr></thead>"
+            f"<tbody>{''.join(html_rows)}</tbody>"
+            "</table></div>"
+        )
+        st.markdown(table_html, unsafe_allow_html=True)
 def show_signals_page():
     search_query = st.text_input(
         "🔍 Tafuta Pair (andika jina la pair mfano: USDJPY, EURUSD, GBP, XAUUSD)",
@@ -521,7 +713,7 @@ def show_signals_page():
     with col1:
         interval = st.selectbox(
             "Timeframe ya Uchambuzi",
-            ["1m", "5m", "15m", "1h", "4h", "1d"],
+            ["1m","3m" "5m", "15m", "1h", "4h", "1d"],
             index=0,
         )
     with col2:
@@ -531,10 +723,13 @@ def show_signals_page():
             index=0,
         )
 
-    tz_name = TIMEZONE_OPTIONS[selected_tz_label]
+        tz_name = TIMEZONE_OPTIONS[selected_tz_label]
     user_tz = ZoneInfo(tz_name)
 
-    if st.button("Angalia Signal (Kila Mode)", type="primary", use_container_width=True):
+    if selected_clean_pair:
+        render_news_alert_and_calendar(selected_clean_pair, user_tz)
+
+    if st.button("SCAN SIGNAL", type="primary", use_container_width=True):
         if not selected_clean_pair:
             st.error("Tafadhali tafuta au chagua pair kwanza.")
             return
