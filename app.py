@@ -12,17 +12,17 @@ import json
 import urllib.request
 import pandas as pd
 import yfinance as yf
-import base64
-import io
-import numpy as np
-from PIL import Image
-import streamlit.components.v1 as components
 import re
 
 try:
     import pytesseract
 except ImportError:
     pytesseract = None
+import base64
+import io
+import numpy as np
+from PIL import Image
+import streamlit.components.v1 as components
 
 st.set_page_config(
     page_title="Kimm Trader",
@@ -1143,28 +1143,92 @@ def render_news_alert_and_calendar(selected_clean_pair: str, user_tz: ZoneInfo):
             "</table></div>"
         )
         st.markdown(table_html, unsafe_allow_html=True)
-def read_candle_countdown(image: Image.Image) -> int | None:
-    """Soma muda wa candle (MM:SS) kwenye kona ya juu-kulia ya picha.
-    Inahitaji pytesseract pamoja na Tesseract OCR iliyosakinishwa kwenye PC.
-    Hurudisha sekunde au None ikiwa haijasomeka kwa uhakika.
-    """
+        
+def read_candle_countdown(image):
     if pytesseract is None:
         return None
-    try:
-        width, height = image.size
-        # Eneo la juu-kulia ambako countdown ya Pocket Option huonekana mara nyingi.
-        crop = image.crop((int(width * 0.55), 0, width, int(height * 0.38))).convert("RGB")
-        crop = crop.resize((crop.width * 3, crop.height * 3))
-        text = pytesseract.image_to_string(crop, config="--psm 6 -c tessedit_char_whitelist=0123456789:")
-        matches = re.findall(r"(?<!\d)([0-5]?\d):([0-5]\d)(?!\d)", text)
-        if not matches:
-            return None
-        mm, ss = matches[-1]
-        total = int(mm) * 60 + int(ss)
-        return total if 0 < total <= 15 * 60 else None
-    except Exception:
+
+    width, height = image.size
+
+    crop = image.crop((
+        int(width * 0.55),
+        0,
+        width,
+        int(height * 0.40)
+    ))
+
+    crop = crop.convert("RGB")
+    crop = crop.resize((crop.width * 4, crop.height * 4))
+
+    text = pytesseract.image_to_string(
+        crop,
+        config="--psm 11 -c tessedit_char_whitelist=0123456789:"
+    )
+
+    matches = re.findall(
+        r"(?<!\d)([0-5]?\d):([0-5]\d)(?!\d)",
+        text
+    )
+
+    if not matches:
         return None
 
+    mm, ss = matches[-1]
+    total = int(mm) * 60 + int(ss)
+
+    return total if 0 < total <= 900 else None
+
+
+def get_last_video_frame(video_bytes, filename="chart.mp4"):
+    import cv2
+    import tempfile
+    import os
+
+    suffix = Path(filename).suffix or ".mp4"
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            suffix=suffix,
+            delete=False
+        ) as temp:
+            temp.write(video_bytes)
+            temp_path = temp.name
+
+        cap = cv2.VideoCapture(temp_path)
+
+        if not cap.isOpened():
+            return None
+
+        total_frames = int(
+            cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        )
+
+        if total_frames <= 0:
+            cap.release()
+            return None
+
+        cap.set(
+            cv2.CAP_PROP_POS_FRAMES,
+            total_frames - 1
+        )
+
+        success, frame = cap.read()
+        cap.release()
+
+        if not success:
+            return None
+
+        frame = cv2.cvtColor(
+            frame,
+            cv2.COLOR_BGR2RGB
+        )
+
+        return Image.fromarray(frame)
+
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
 
 def show_signals_page():
     search_query = st.text_input(
@@ -1213,89 +1277,157 @@ def show_signals_page():
     )
 
     if scan_source == "Pocket Option Live Camera Auto-Scan":
-        st.info(
-            "Piga picha ya chati ya Pocket Option kwa kamera. Kamera ya simu inaweza kupiga picha ya chart iliyo kwenye PC au simu nyingine. "
-            "Picha moja tu ndiyo itatumika; hakuna continuous auto-scan."
-        )
-        otc_col1, otc_col2 = st.columns(2)
-        with otc_col1:
-            otc_pair_input = st.text_input(
-                "Jina la OTC Pair (hiari)", value="",
-                placeholder="Mfano: EURUSD OTC", key="otc_camera_pair"
-            ).strip().upper()
-        with otc_col2:
-            otc_timeframe = st.selectbox(
-                "Timeframe ya chati", ["1m", "5m", "15m"], index=1, key="otc_camera_tf"
+
+     st.subheader("📹 Pocket Option Video Analysis")
+
+    st.info(
+        "Rekodi chart yako ya Pocket Option, "
+        "kisha simamisha recording na upload video hapa."
+    )
+
+    otc_pair_input = st.text_input(
+        "OTC Pair",
+        placeholder="Mfano: EURUSD OTC",
+        key="otc_camera_pair"
+    )
+
+    otc_timeframe = st.selectbox(
+        "Timeframe ya chart",
+        ["1m", "5m", "15m"],
+        index=1,
+        key="otc_camera_tf"
+    )
+
+    st.caption(
+        "Rekodi video huku candle countdown ikionekana. "
+        "Simamisha recording ndani ya dakika moja ya mwisho."
+    )
+
+    video_file = st.file_uploader(
+        "📂 Chagua video ya chart",
+        type=["mp4", "mov", "webm"],
+        key="po_chart_video"
+    )
+
+    if video_file is not None:
+
+        video_bytes = video_file.getvalue()
+
+        st.video(video_bytes)
+
+        if st.button(
+            "🔍 ANALYZE VIDEO",
+            type="primary",
+            use_container_width=True
+        ):
+
+            with st.spinner("Inasoma frame ya mwisho..."):
+
+                final_frame = get_last_video_frame(
+                    video_bytes,
+                    video_file.name
+                )
+
+            if final_frame is None:
+                st.error("Imeshindwa kusoma video. Jaribu MP4 nyingine.")
+                st.stop()
+
+            st.image(
+                final_frame,
+                caption="Frame ya mwisho ya video",
+                use_container_width=True
             )
 
-        st.caption("Hakikisha countdown iliyo karibu na M1/M5/M15 inaonekana wazi kwenye picha. Usichanganye na sehemu ya expiry ya trade.")
-        photo = st.camera_input("Piga picha ya chart", key="po_chart_camera")
-        if photo is not None:
-            captured_at = datetime.now(user_tz)
-            try:
-                chart_image = Image.open(io.BytesIO(photo.getvalue())).convert("RGB")
-                st.image(chart_image, caption="Picha iliyopigwa", use_container_width=True)
-                detected_seconds = read_candle_countdown(chart_image)
-                if detected_seconds is not None:
-                    st.success(f"Countdown iliyosomwa na OCR: {detected_seconds // 60:02d}:{detected_seconds % 60:02d}")
-                    countdown_seconds = detected_seconds
-                else:
-                    st.warning("OCR haikuweza kusoma countdown kwa uhakika. Weka muda unaoonekana karibu na M1/M5/M15 kwa mkono.")
-                    countdown_text = st.text_input("Countdown ya candle (MM:SS)", value="", placeholder="Mfano: 02:56", key="po_manual_countdown")
-                    countdown_seconds = None
-                    match = re.fullmatch(r"([0-5]?\d):([0-5]\d)", countdown_text.strip())
-                    if match:
-                        countdown_seconds = int(match.group(1)) * 60 + int(match.group(2))
+            countdown_seconds = read_candle_countdown(
+                final_frame
+            )
 
-                if countdown_seconds is None or countdown_seconds <= 0:
-                    st.warning("WAIT — Countdown haijathibitishwa. Piga picha nyingine au weka MM:SS sahihi.")
-                    st.stop()
+            if countdown_seconds is None:
+                st.warning(
+                    "WAIT — Countdown haikusomeka. "
+                    "Hakikisha timer inaonekana vizuri."
+                )
+                st.stop()
 
-                timeframe_seconds = {"1m": 60, "5m": 300, "15m": 900}[otc_timeframe]
-                if countdown_seconds > timeframe_seconds:
-                    st.warning("WAIT — Muda uliosomwa hauendani na timeframe uliyochagua. Hakiki M1/M5/M15 na piga picha tena.")
-                    st.stop()
+            timeframe_seconds = {
+                "1m": 60,
+                "5m": 300,
+                "15m": 900
+            }[otc_timeframe]
 
-                elapsed = max(0.0, (datetime.now(user_tz) - captured_at).total_seconds())
-                seconds_to_close = countdown_seconds - elapsed
-                # Buffer ya sekunde 2 inalinda dhidi ya kuchelewa kwa kamera/processing.
-                if seconds_to_close <= 3:
-                    st.warning("WAIT — Candle iko karibu kufunga au tayari imefunga. Subiri candle inayofuata kisha piga picha mpya.")
-                    st.stop()
+            if countdown_seconds > timeframe_seconds:
+                st.warning("WAIT — Countdown haiendani na timeframe.")
+                st.stop()
 
-                with st.spinner(f"Inachambua picha ya {otc_pair_input or 'OTC chart'} ({otc_timeframe})..."):
-                    chart_analysis = analyze_chart_image(chart_image, timeframe=otc_timeframe, min_confidence=50.0)
-                if not chart_analysis.get("ok"):
-                    st.error(chart_analysis.get("error", "Imeshindwa kuchambua picha."))
-                    st.stop()
+            st.success(
+                f"Countdown: {countdown_seconds // 60:02d}:"
+                f"{countdown_seconds % 60:02d}"
+            )
 
-                # Signal ya picha hii itatumika tu kwenye candle inayofuata baada ya countdown kufika sifuri.
-                entry_dt = captured_at + timedelta(seconds=countdown_seconds + 2)
-                if datetime.now(user_tz) >= entry_dt:
-                    st.warning("WAIT — Muda wa kuingia umefika wakati uchambuzi unaendelea. Piga picha mpya.")
-                    st.stop()
+            if countdown_seconds > 60:
+                st.warning(
+                    "WAIT — Bado zaidi ya dakika moja "
+                    "kabla candle kufunga."
+                )
+                st.stop()
 
-                action = chart_analysis.get("signal_action", "WAIT")
-                confidence = float(chart_analysis.get("percent", 0.0) or 0.0)
-                if action not in ("BUY", "SELL") or confidence < 50:
-                    action = "WAIT"
-                label = otc_pair_input or "POCKET OPTION OTC"
-                st.subheader(f"{label} • {otc_timeframe.upper()}")
-                st.caption(f"Entry ya candle inayofuata: {entry_dt.strftime('%H:%M:%S')} ({captured_at.tzname()})")
-                st.caption("Confidence ni makadirio ya heuristic ya picha, si win-rate iliyothibitishwa. Mfumo huu hausomi OHLC halisi.")
-                if action == "BUY":
-                    st.success(f"🟢 BUY • {confidence:.1f}%")
-                elif action == "SELL":
-                    st.error(f"🔴 SELL • {confidence:.1f}%")
-                else:
-                    st.warning(f"🟡 WAIT • {confidence:.1f}%")
-                with st.expander("Sababu na vipengele vya uchambuzi"):
-                    st.write(chart_analysis.get("reason", ""))
-                    for name, value in chart_analysis.get("votes", {}).items():
-                        st.write(f"- **{name}:** {value}")
-            except Exception as exc:
-                st.error(f"Hitilafu wakati wa kuchambua picha: {exc}")
-        st.stop()
+            with st.spinner("Inachambua chart..."):
+
+                chart_analysis = analyze_chart_image(
+                    final_frame,
+                    timeframe=otc_timeframe,
+                    min_confidence=50.0
+                )
+
+            if not chart_analysis.get("ok"):
+                st.error(
+                    chart_analysis.get(
+                        "error",
+                        "Analysis imeshindwa."
+                    )
+                )
+                st.stop()
+
+            action = chart_analysis.get(
+                "signal_action", "WAIT"
+            )
+
+            confidence = float(
+                chart_analysis.get("percent", 0) or 0
+            )
+
+            if action not in ("BUY", "SELL") or confidence < 50:
+                action = "WAIT"
+
+            st.subheader(
+                f"{otc_pair_input or 'POCKET OPTION OTC'} "
+                f"• {otc_timeframe.upper()}"
+            )
+
+            st.caption(
+                "Analysis imetokana na frame ya mwisho ya video. "
+                "Thibitisha countdown kwenye chart halisi."
+            )
+
+            if action == "BUY":
+                st.success(f"🟢 BUY • {confidence:.1f}%")
+
+            elif action == "SELL":
+                st.error(f"🔴 SELL • {confidence:.1f}%")
+
+            else:
+                st.warning(f"🟡 WAIT • {confidence:.1f}%")
+
+            with st.expander("Sababu za analysis"):
+                st.write(chart_analysis.get("reason", ""))
+
+                for name, value in chart_analysis.get(
+                    "votes", {}
+                ).items():
+                    st.write(f"- **{name}:** {value}")
+
+    st.stop()   
+    return
 
     if st.button("SCAN SIGNAL", type="primary", use_container_width=True):
         if not selected_clean_pair:
