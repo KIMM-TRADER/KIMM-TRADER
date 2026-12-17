@@ -1,22 +1,17 @@
-import base64
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 import hashlib
-import io
-import json
 from pathlib import Path
 import random
 import re
 import smtplib
 import sqlite3
-import urllib.request
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 from PIL import Image
 import streamlit as st
-import streamlit.components.v1 as components
 import yfinance as yf
 
 try:
@@ -29,20 +24,43 @@ try:
 except ImportError:
     get_signal = None
 
+EAT_TZ = ZoneInfo("Africa/Dar_es_Salaam")
+MIN_CONFIDENCE = 50.0
+DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
+
 st.set_page_config(
     page_title="Kimm Trader",
     page_icon="📈",
-    layout="centered",
+    layout="wide",
 )
 
-MIN_CONFIDENCE = 50.0
-DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
+st.markdown(
+    """
+    <style>
+        .block-container {
+            max-width: 1120px;
+            padding-top: 1.4rem;
+            padding-bottom: 2.5rem;
+        }
+        [data-testid="stCameraInput"] video,
+        [data-testid="stCameraInput"] canvas,
+        [data-testid="stCameraInput"] img {
+            width: 100% !important;
+            min-height: 360px !important;
+            max-height: 540px !important;
+            object-fit: cover !important;
+            border-radius: 12px !important;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 if "logged_in_user" not in st.session_state:
     st.session_state["logged_in_user"] = None
 if "active_page" not in st.session_state:
     st.session_state["active_page"] = "Home"
 
-# Orodha ya Timezone zinazoweza kuchaguliwa na mtumiaji
 TIMEZONE_OPTIONS = {
     "Africa/Dar_es_Salaam (EAT, UTC+3)": "Africa/Dar_es_Salaam",
     "UTC (GMT+0)": "UTC",
@@ -52,7 +70,6 @@ TIMEZONE_OPTIONS = {
     "Asia/Tokyo (JST, UTC+9)": "Asia/Tokyo",
 }
 
-# Nembo (Logo) ya SVG ya Kimm Trader
 LOGO_HTML = """
 <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 8px;">
     <svg width="52" height="52" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -85,9 +102,7 @@ LOGO_HTML = """
 </div>
 """
 
-# Kamusi ya pairs: Jina safi linaloonekana kwa mtumiaji -> Ticker halisi ya yfinance
 PAIR_MAP = {
-    # --- MAJORS ---
     "EURUSD": "EURUSD=X",
     "GBPUSD": "GBPUSD=X",
     "USDJPY": "USDJPY=X",
@@ -95,32 +110,27 @@ PAIR_MAP = {
     "AUDUSD": "AUDUSD=X",
     "USDCAD": "USDCAD=X",
     "NZDUSD": "NZDUSD=X",
-    # --- EUR CROSSES ---
     "EURGBP": "EURGBP=X",
     "EURJPY": "EURJPY=X",
     "EURCHF": "EURCHF=X",
     "EURAUD": "EURAUD=X",
     "EURCAD": "EURCAD=X",
     "EURNZD": "EURNZD=X",
-    # --- GBP CROSSES ---
     "GBPJPY": "GBPJPY=X",
     "GBPCHF": "GBPCHF=X",
     "GBPAUD": "GBPAUD=X",
     "GBPCAD": "GBPCAD=X",
     "GBPNZD": "GBPNZD=X",
-    # --- JPY CROSSES ---
     "AUDJPY": "AUDJPY=X",
     "CADJPY": "CADJPY=X",
     "CHFJPY": "CHFJPY=X",
     "NZDJPY": "NZDJPY=X",
-    # --- OTHER MINORS ---
     "AUDCAD": "AUDCAD=X",
     "AUDCHF": "AUDCHF=X",
     "AUDNZD": "AUDNZD=X",
     "CADCHF": "CADCHF=X",
     "NZDCAD": "NZDCAD=X",
     "NZDCHF": "NZDCHF=X",
-    # --- EXOTICS ---
     "USDZAR": "USDZAR=X",
     "USDMXN": "USDMXN=X",
     "USDTRY": "USDTRY=X",
@@ -136,7 +146,6 @@ PAIR_MAP = {
     "EURSEK": "EURSEK=X",
     "EURNOK": "EURNOK=X",
     "GBPZAR": "GBPZAR=X",
-    # --- METALS & CRYPTO ---
     "XAUUSD (Gold)": "GC=F",
     "XAGUSD (Silver)": "SI=F",
     "BTCUSD": "BTC-USD",
@@ -149,6 +158,10 @@ ALL_MODES = ["BALANCED", "TREND", "BREAKOUT"]
 
 def _utc_now() -> datetime:
     return datetime.now(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
+def _eat_now() -> datetime:
+    return datetime.now(EAT_TZ)
 
 
 def hash_secret(value: str) -> str:
@@ -213,8 +226,8 @@ def send_otp_email(recipient_email: str, full_name: str, otp_code: str) -> tuple
             smtp.login(sender_email, sender_password)
             smtp.send_message(msg)
         return True, "Msimbo (OTP) umetumwa kwenye email yako! Angalia Inbox au Spam."
-    except Exception as e:
-        return False, f"Imeshindwa kutuma email: {e}"
+    except Exception as exc:
+        return False, f"Imeshindwa kutuma email: {exc}"
 
 
 def create_user(username: str, full_name: str, email: str, password: str) -> tuple[bool, str]:
@@ -359,8 +372,12 @@ def resolve_ticker(user_pair: str) -> str:
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def compute_support_resistance(ticker: str, interval: str, lookback: int = 25, near_pct: float = 0.002) -> dict:
-    """Huhesabu Support na Resistance ya karibu kutoka kwenye data ya mishumaa ya yfinance."""
+def compute_support_resistance(
+    ticker: str,
+    interval: str,
+    lookback: int = 25,
+    near_pct: float = 0.002,
+) -> dict:
     period_map = {
         "1m": "2d",
         "3m": "5d",
@@ -416,11 +433,6 @@ def compute_support_resistance(ticker: str, interval: str, lookback: int = 25, n
 
 
 def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: float = 50.0) -> dict:
-    """
-    Huchambua picha ya chati ya OTC kulingana na timeframe uliyoichagua (mfano 5m)
-    kwa kutumia vipengele 7, ikitoa vipengele visivyokuwepo kwenye hesabu
-    na kutoa uamuzi mmoja (BUY, SELL, au WAIT) pamoja na asilimia.
-    """
     try:
         if isinstance(image_source, Image.Image):
             img = image_source.convert("RGB")
@@ -474,7 +486,7 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
         red_ratio = red_count / colored_pixels
 
         cols_y = []
-        cols_color = []  # +1 green, -1 red
+        cols_color = []
         for x in range(240):
             g_y = np.where(green_mask[:, x])[0]
             r_y = np.where(red_mask[:, x])[0]
@@ -495,7 +507,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
         support_level = round(max(1.0, min(99.0, (1.0 - bottom_y / 140.0) * 100.0)), 1)
         current_level = round(max(1.0, min(99.0, (1.0 - latest_y / 140.0) * 100.0)), 1)
 
-        # 1. Support & Resistance
         span = max(5.0, resistance_level - support_level)
         pos_in_range = (current_level - support_level) / span
         if pos_in_range <= 0.25:
@@ -509,7 +520,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
             zone = "MID_RANGE"
         sr_detail = f"[{timeframe}] Support {support_level} • Resistance {resistance_level} • {zone}"
 
-        # 2. Order Block
         ob_signal = "NEUTRAL"
         ob_label = "NO CLEAR OB"
         if len(cols_color) >= 5:
@@ -522,7 +532,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
                 ob_signal = "SELL"
                 ob_label = "BEARISH ORDER BLOCK"
 
-        # 3. Fair Value Gap
         fvg_signal = "NEUTRAL"
         fvg_label = "NO FVG"
         if len(cols_y) >= 4:
@@ -534,7 +543,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
                 fvg_signal = "SELL"
                 fvg_label = "BEARISH FVG"
 
-        # 4. Candlestick Pattern
         recent_colors = cols_color[-3:] if len(cols_color) >= 3 else cols_color
         g_recent = sum(1 for c in recent_colors if c == 1)
         r_recent = sum(1 for c in recent_colors if c == -1)
@@ -548,7 +556,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
             candle_signal = "NEUTRAL"
             candle_label = "MIXED / DOJI"
 
-        # 5. Trendline
         if len(cols_y) >= 6:
             y_arr = np.array(cols_y, dtype=np.float32)
             x_idx = np.arange(len(y_arr), dtype=np.float32)
@@ -566,7 +573,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
             trendline_signal = "NEUTRAL"
             trendline_label = "INSUFFICIENT DATA"
 
-        # 6. Market Structure
         if len(cols_y) >= 9:
             chunk = len(cols_y) // 3
             s1_min, s1_max = float(np.min(cols_y[:chunk])), float(np.max(cols_y[:chunk]))
@@ -584,7 +590,6 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
             ms_signal = "NEUTRAL"
             ms_label = "RANGE"
 
-        # 7. Liquidity Sweep
         liq_signal = "NEUTRAL"
         liq_label = "NO SWEEP"
         if len(cols_y) >= 8:
@@ -696,11 +701,16 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
                 "detail": sr_detail,
             },
         }
-    except Exception as e:
-        return {"ok": False, "error": f"Imeshindwa kuchambua picha ya chati: {e}"}
+    except Exception as exc:
+        return {"ok": False, "error": f"Imeshindwa kuchambua picha ya chati: {exc}"}
 
 
-def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE, mode: str = "BALANCED", sr_info: dict | None = None) -> dict:
+def evaluate_mode(
+    res: dict,
+    min_conf: float = MIN_CONFIDENCE,
+    mode: str = "BALANCED",
+    sr_info: dict | None = None,
+) -> dict:
     raw_dir = str(res.get("direction", "NO DATA")).upper()
     try:
         base_percent = float(res.get("percent", 0) or 0)
@@ -753,17 +763,77 @@ def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE, mode: str = "BALA
     }
 
 
-def _compute_entry_and_expiry(timeframe: str) -> tuple[str, str]:
-    now = datetime.now()
+def _analyze_auto_ticker(pair_label: str, timeframe: str, mode: str, min_confidence: float) -> dict:
+    ticker = resolve_ticker(pair_label)
+    sr_info = compute_support_resistance(ticker=ticker, interval=timeframe)
+
+    raw_res: dict = {}
+    if callable(get_signal):
+        try:
+            maybe_res = get_signal(ticker=ticker, pair=pair_label, timeframe=timeframe, mode=mode)
+            if isinstance(maybe_res, dict):
+                raw_res = dict(maybe_res)
+        except TypeError:
+            try:
+                maybe_res = get_signal(ticker, timeframe, mode)
+                if isinstance(maybe_res, dict):
+                    raw_res = dict(maybe_res)
+            except Exception:
+                raw_res = {}
+        except Exception:
+            raw_res = {}
+
+    if not raw_res:
+        zone = sr_info.get("zone", "UNKNOWN")
+        if zone == "NEAR_SUPPORT":
+            direction = "BUY"
+            percent = 65.0
+            reason = f"[{pair_label} • {timeframe}] BUY — {sr_info.get('detail', '')}"
+        elif zone == "NEAR_RESISTANCE":
+            direction = "SELL"
+            percent = 65.0
+            reason = f"[{pair_label} • {timeframe}] SELL — {sr_info.get('detail', '')}"
+        else:
+            direction = "NEUTRAL"
+            percent = 40.0
+            reason = f"[{pair_label} • {timeframe}] WAIT — {sr_info.get('detail', 'Hakuna signal ya wazi sasa.')}"
+
+        raw_res = {
+            "direction": direction,
+            "percent": percent,
+            "reason": reason,
+        }
+
+    evaluated = evaluate_mode(
+        res=raw_res,
+        min_conf=min_confidence,
+        mode=mode,
+        sr_info=sr_info,
+    )
+    raw_dir = str(raw_res.get("direction", "NEUTRAL")).upper()
+    final_signal = raw_dir if evaluated.get("qualified") and raw_dir in ("BUY", "SELL") else "WAIT"
+    return {
+        "ticker": ticker,
+        "signal": final_signal,
+        "percent": float(evaluated.get("percent", 0.0) or 0.0),
+        "reason": evaluated.get("reason", ""),
+        "sr_info": sr_info,
+    }
+
+
+def _compute_entry_and_expiry(timeframe: str, force_five_min_expiry: bool = False) -> tuple[str, str]:
+    now_eat = _eat_now()
     step_seconds = 60 if timeframe == "1m" else 300
-    current_epoch = int(now.timestamp())
+    current_epoch = int(now_eat.timestamp())
     next_slot_epoch = ((current_epoch // step_seconds) + 1) * step_seconds
     seconds_left = next_slot_epoch - current_epoch
 
     entry_epoch = next_slot_epoch + step_seconds if seconds_left < 15 else next_slot_epoch
-    entry_dt = datetime.fromtimestamp(entry_epoch)
-    expiry_dt = entry_dt + timedelta(seconds=step_seconds)
-    return entry_dt.strftime("%H:%M:%S"), expiry_dt.strftime("%H:%M:%S")
+    entry_dt = datetime.fromtimestamp(entry_epoch, tz=EAT_TZ)
+
+    expiry_seconds = 300 if force_five_min_expiry else step_seconds
+    expiry_dt = entry_dt + timedelta(seconds=expiry_seconds)
+    return entry_dt.strftime("%H:%M:%S EAT"), expiry_dt.strftime("%H:%M:%S EAT")
 
 
 def show_auth_screen() -> None:
@@ -843,92 +913,4 @@ def show_auth_screen() -> None:
                 else:
                     ok, msg = reset_password_with_otp(rec_email, otp_input, rec_new_pass)
                     if ok:
-                        st.success(msg)
-                    else:
-                        st.error(msg)
-
-
-def show_otc_camera_scanner() -> None:
-    st.markdown(LOGO_HTML, unsafe_allow_html=True)
-    top_left, top_right = st.columns([3, 1])
-    with top_left:
-        st.subheader("📷 OTC Live Camera Scan")
-        st.caption("Piga picha ya chati moja kwa moja (hakuna kurekodi video kubwa ya 200MB wala kuhifadhi video kwenye simu).")
-    with top_right:
-        if st.button("🚪 Logout", use_container_width=True):
-            st.session_state["logged_in_user"] = None
-            st.rerun()
-
-    col_a, col_b, col_c = st.columns(3)
-    with col_a:
-        otc_pair = st.text_input("OTC Pair", placeholder="Mfano: EURUSD OTC", key="otc_pair_input")
-    with col_b:
-        timeframe = st.selectbox("Timeframe ya chart", options=["1m", "5m"], index=1, key="otc_tf_select")
-    with col_c:
-        mode = st.selectbox("Mode", options=ALL_MODES, index=0, key="otc_mode_select")
-
-    cam_photo = st.camera_input(
-        "Elekeza kamera kwenye chart kisha bonyeza Take Photo",
-        key="otc_live_camera_input",
-    )
-    uploaded_photo = st.file_uploader(
-        "Au chagua picha ya chart (PNG, JPG, JPEG)",
-        type=["png", "jpg", "jpeg"],
-        key="otc_chart_image_uploader",
-    )
-
-    source_image = cam_photo if cam_photo is not None else uploaded_photo
-    if source_image is None:
-        st.info("Bonyeza **Take Photo** kwenye kamera au chagua picha ya chati ili ichambuliwe na kutoa signal.")
-        return
-
-    pil_img = Image.open(source_image).convert("RGB")
-    st.image(
-        pil_img,
-        caption=f"{otc_pair.strip() or 'OTC Chart'} • {timeframe} • {mode}",
-        use_container_width=True,
-    )
-
-    analysis = analyze_chart_image(
-        image_source=pil_img,
-        timeframe=timeframe,
-        min_confidence=MIN_CONFIDENCE,
-    )
-    if not analysis.get("ok"):
-        st.error(analysis.get("error", "Imeshindwa kuchambua picha ya chati."))
-        return
-
-    evaluated = evaluate_mode(
-        res=analysis,
-        min_conf=MIN_CONFIDENCE,
-        mode=mode,
-        sr_info=analysis.get("sr_info"),
-    )
-
-    enter_at, expiry_at = _compute_entry_and_expiry(timeframe)
-    raw_signal = str(analysis.get("signal_action", "WAIT")).upper()
-    final_percent = float(evaluated.get("percent", analysis.get("percent", 0.0)) or 0.0)
-    final_signal = raw_signal if evaluated.get("qualified") else "WAIT"
-
-    st.markdown("### 📊 Signal ya Moja kwa Moja")
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Signal", final_signal)
-    c2.metric("Confidence", f"{final_percent:.1f}%")
-    c3.metric("Enter At", enter_at)
-    c4.metric("Expiry", expiry_at)
-
-    if evaluated.get("reason"):
-        st.caption(evaluated["reason"])
-
-    votes = analysis.get("votes") or {}
-    if votes:
-        with st.expander("Angalia vipengele vilivyopatikana kwenye picha"):
-            for factor_name, vote_text in votes.items():
-                st.write(f"- **{factor_name}:** {vote_text}")
-
-
-init_db()
-if not st.session_state["logged_in_user"]:
-    show_auth_screen()
-else:
-    show_otc_camera_scanner()
+                        st.success()
