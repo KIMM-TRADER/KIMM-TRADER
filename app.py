@@ -1195,13 +1195,13 @@ def show_signals_page():
             live_camera_html = """
             <div style="display:flex;flex-direction:column;gap:10px;align-items:center;background:#0f172a;padding:12px;border-radius:12px;border:1px solid #334155;">
                 <video id="poVideo" autoplay playsinline muted style="width:100%;max-width:480px;border-radius:8px;background:#000;"></video>
-                <canvas id="poCanvas" width="320" height="200" style="display:none;"></canvas>
+                <canvas id="poCanvas" width="640" height="360" style="display:none;"></canvas>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
-                    <button type="button" onclick="captureAndStopCamera()" style="padding:8px 14px;border-radius:8px;border:none;background:#10b981;color:#fff;font-weight:700;cursor:pointer;">
-                        ⚡ Nasa Chati ya OTC & Zima Kamera
+                    <button type="button" onclick="captureAndStopCamera()" style="padding:10px 16px;border-radius:8px;border:none;background:#10b981;color:#fff;font-weight:700;cursor:pointer;">
+                        📸 Piga Picha ya Chart & Zima Kamera
                     </button>
                 </div>
-                <div id="camStatus" style="font-size:12px;color:#94a3b8;">Inafungua kamera ili kunasa chati ya OTC...</div>
+                <div id="camStatus" style="font-size:12px;color:#94a3b8;">Panga chart vizuri kwenye skrini, kisha bonyeza kitufe kupiga picha...</div>
             </div>
 
             <script>
@@ -1211,14 +1211,9 @@ def show_signals_page():
                 const statusEl = document.getElementById("camStatus");
 
                 let activeStream = null;
-                let autoScanTimer = null;
                 let capturedOnce = false;
 
                 function stopCameraCompletely() {
-                    if (autoScanTimer) {
-                        clearInterval(autoScanTimer);
-                        autoScanTimer = null;
-                    }
                     if (activeStream) {
                         activeStream.getTracks().forEach(track => track.stop());
                         activeStream = null;
@@ -1236,13 +1231,7 @@ def show_signals_page():
                         });
                         activeStream = stream;
                         video.srcObject = stream;
-                        statusEl.textContent = "Kamera imewaka • Inanasa chati ya OTC...";
-
-                        autoScanTimer = setInterval(() => {
-                            if (!capturedOnce && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-                                captureAndStopCamera();
-                            }
-                        }, 1500);
+                        statusEl.textContent = "Kamera imewaka • Panga chart vizuri kisha piga picha.";
                     } catch (err) {
                         statusEl.textContent = "Imeshindwa kufungua kamera: " + err.message;
                     }
@@ -1250,15 +1239,21 @@ def show_signals_page():
 
                 function captureAndStopCamera() {
                     if (capturedOnce) return;
-                    if (!video.videoWidth || !video.videoHeight) return;
+                    if (!video.videoWidth || !video.videoHeight) {
+                        statusEl.textContent = "Subiri sekunde 1 video ya chart ianze kuonekana...";
+                        return;
+                    }
 
                     capturedOnce = true;
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
                     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                    const dataUrl = canvas.toDataURL("image/jpeg", 0.65);
+
+                    const dataUrl = canvas.toDataURL("image/jpeg", 0.80);
                     const base64Part = dataUrl.split(",")[1] || "";
 
                     stopCameraCompletely();
-                    statusEl.textContent = "Chati ya OTC imenasa na kamera imezimwa. Inachambua soko...";
+                    statusEl.textContent = "Picha imepigwa na kamera imezimwa. Inatuma kuchambuliwa...";
 
                     if (!base64Part) return;
 
@@ -1272,7 +1267,7 @@ def show_signals_page():
                 startCamera();
             </script>
             """
-            components.html(live_camera_html, height=340)
+            components.html(live_camera_html, height=380)
             return
 
         try:
@@ -1298,6 +1293,38 @@ def show_signals_page():
             final_pct = chart_analysis.get("percent", 0.0)
             used_count = chart_analysis.get("total_factors", 0)
             votes = chart_analysis.get("votes", {})
+            tf_str = str(otc_timeframe).strip().lower()
+            if tf_str.endswith("s") and tf_str[:-1].isdigit():
+                tf_delta = timedelta(seconds=int(tf_str[:-1]))
+            elif tf_str.endswith("m") and tf_str[:-1].isdigit():
+                tf_delta = timedelta(minutes=int(tf_str[:-1]))
+            elif tf_str.endswith("h") and tf_str[:-1].isdigit():
+                tf_delta = timedelta(hours=int(tf_str[:-1]))
+            else:
+                tf_delta = timedelta(minutes=1)
+
+            if tf_str.endswith("m") and tf_str[:-1].isdigit():
+                tf_mins = max(1, int(tf_str[:-1]))
+                total_mins_now = now_user_tz.hour * 60 + now_user_tz.minute
+                next_slot_total_mins = ((total_mins_now // tf_mins) + 1) * tf_mins
+
+                base_midnight = now_user_tz.replace(hour=0, minute=0, second=0, microsecond=0)
+                candidate_entry = base_midnight + timedelta(minutes=next_slot_total_mins)
+
+                seconds_to_slot = (candidate_entry - now_user_tz).total_seconds()
+                if seconds_to_slot >= 15:
+                    entry_dt = candidate_entry
+                else:
+                    entry_dt = candidate_entry + timedelta(minutes=tf_mins)
+            else:
+                next_minute = (now_user_tz + timedelta(minutes=1)).replace(second=0, microsecond=0)
+                seconds_to_next_minute = (next_minute - now_user_tz).total_seconds()
+                entry_dt = next_minute if seconds_to_next_minute >= 15 else next_minute + timedelta(minutes=1)
+
+            expiry_dt = entry_dt + tf_delta
+
+            entry_at_str = entry_dt.strftime("%H:%M:%S")
+            expiry_at_str = expiry_dt.strftime("%H:%M:%S")
 
             st.subheader(f"📊 {active_otc_label} — Timeframe {otc_timeframe}")
             st.caption(
