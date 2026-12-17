@@ -1241,17 +1241,24 @@ def show_signals_page() -> None:
         if source_file is not None:
             try:
                 chart_image = Image.open(io.BytesIO(source_file.getvalue())).convert("RGB")
-                st.image(chart_image, caption="Picha iliyopigwa", use_container_width=True)
 
-                with st.spinner(f"Inachambua picha ya {otc_pair_input or 'OTC chart'} ({otc_timeframe})..."):
+                with st.spinner(f"Inachora S&R, Trendline, Candlesticks na FVG kwenye picha ({otc_timeframe})..."):
                     chart_analysis = analyze_chart_image(
                         chart_image,
                         timeframe=otc_timeframe,
                         min_confidence=MIN_CONFIDENCE,
                     )
+
                 if not chart_analysis.get("ok"):
                     st.error(chart_analysis.get("error", "Imeshindwa kuchambua picha."))
                     return
+
+                rendered_chart = chart_analysis.get("annotated_image", chart_image)
+                st.image(
+                    rendered_chart,
+                    caption="Picha Iliyochorwa: Support/Resistance, Trendline, Candlesticks & FVG",
+                    use_container_width=True,
+                )
 
                 evaluated = evaluate_mode(
                     res=chart_analysis,
