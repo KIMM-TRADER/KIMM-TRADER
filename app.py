@@ -143,7 +143,27 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     return conn
 
+def ensure_schema(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE,
+            full_name TEXT,
+            email TEXT UNIQUE,
+            password_hash TEXT,
+            otp_hash TEXT,
+            otp_expires_at TEXT
+        )
+        """
+    )
+    conn.commit()
 
+
+def get_connection():
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    ensure_schema(conn)
+    return conn
 def init_db() -> None:
     with get_connection() as conn:
         conn.execute(
