@@ -1474,3 +1474,75 @@ if st.session_state.get("logged_in_user"):
     show_main_app()
 else:
     show_auth_screen()
+    def show_otc_camera_scanner():
+        st.markdown(LOGO_HTML, unsafe_allow_html=True)
+        st.subheader("📷 OTC Camera Scan")
+
+        timeframe = st.selectbox(
+            "Chagua Timeframe",
+            options=["1m", "5m"],
+            index=1,
+            key="otc_scan_timeframe",
+        )
+
+        cam_photo = st.camera_input(
+            "Elekeza kamera kwenye chart kisha bonyeza Take Photo",
+            key="otc_scan_camera",
+        )
+
+        if cam_photo is None:
+            st.info("Bonyeza **Take Photo** kwenye kamera ili picha ipakiwe na kutoa signal kiotomatiki.")
+            return
+
+        pil_img = Image.open(cam_photo).convert("RGB")
+        st.image(pil_img, caption="Picha iliyopigwa — imepakiwa kiotomatiki", use_container_width=True)
+
+        now = datetime.now()
+        step_seconds = 60 if timeframe == "1m" else 300
+        tf_delta = timedelta(seconds=step_seconds)
+
+        current_epoch = int(now.timestamp())
+        next_slot_epoch = ((current_epoch // step_seconds) + 1) * step_seconds
+        seconds_left = next_slot_epoch - current_epoch
+
+        if seconds_left < 15:
+            entry_epoch = next_slot_epoch + step_seconds
+        else:
+            entry_epoch = next_slot_epoch
+
+        entry_dt = datetime.fromtimestamp(entry_epoch)
+        expiry_dt = entry_dt + tf_delta
+
+        entry_at_str = entry_dt.strftime("%H:%M:%S")
+        expiry_at_str = expiry_dt.strftime("%H:%M:%S")
+
+        analysis = analyze_chart_image(
+            image_source=pil_img,
+            timeframe=timeframe,
+            min_confidence=MIN_CONFIDENCE,
+        )
+
+        if not analysis.get("ok"):
+            st.error(analysis.get("error", "Imeshindwa kuchambua picha."))
+            return
+
+        signal_action = analysis.get("signal_action", "WAIT")
+        percent = analysis.get("percent", 0.0)
+        reason = analysis.get("reason", "")
+
+        st.markdown("### 📊 Signal ya Moja kwa Moja")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Signal", signal_action)
+        c2.metric("Confidence", f"{percent}%")
+        c3.metric("Enter At", entry_at_str)
+        c4.metric("Expiry", expiry_at_str)
+
+        if reason:
+            st.caption(reason)
+
+
+    init_db()
+    if not st.session_state["logged_in_user"]:
+        show_auth_screen()
+    else:
+        show_otc_camera_scanner()
