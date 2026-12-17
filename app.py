@@ -913,4 +913,181 @@ def show_auth_screen() -> None:
                 else:
                     ok, msg = reset_password_with_otp(rec_email, otp_input, rec_new_pass)
                     if ok:
-                        st.success()
+                        st.success(msg)
+            else:
+                        st.error(msg)
+                    
+def _render_auto_ticker_section(mode: str, min_confidence: float) -> None:
+    st.subheader("📈 Soko la Kawaida (Auto Ticker)")
+    pair_options = list(PAIR_MAP.keys())
+
+    c_pair, c_tf = st.columns([2, 1])
+    with c_pair:
+        selected_pair = st.selectbox(
+            "Chagua Pair",
+            options=pair_options,
+            index=0,
+            key="auto_ticker_pair_select",
+        )
+        custom_pair = st.text_input(
+            "Au weka Pair nyingine (Hiari)",
+            placeholder="Mfano: EURUSD au BTCUSD",
+            key="auto_ticker_custom_input",
+        )
+    with c_tf:
+        tf = st.selectbox(
+            "Timeframe",
+            options=["1m", "5m", "15m", "1h", "4h", "1d"],
+            index=1,
+            key="auto_ticker_tf_select",
+        )
+
+    active_pair = custom_pair.strip() or selected_pair
+    if st.button("🔍 Changanua Ticker", type="primary", use_container_width=True, key="btn_analyze_ticker"):
+        result = _analyze_auto_ticker(
+            pair_label=active_pair,
+            timeframe=tf,
+            mode=mode,
+            min_confidence=min_confidence,
+        )
+        enter_at, expiry_at = _compute_entry_and_expiry(
+            tf if tf in ("1m", "5m") else "5m",
+            force_five_min_expiry=False,
+        )
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Signal", result["signal"])
+        m2.metric("Confidence", f"{result['percent']:.1f}%")
+        m3.metric("Enter At", enter_at)
+        m4.metric("Expiry", expiry_at)
+
+        st.caption(f"Ticker: `{result['ticker']}` • {result['sr_info'].get('detail', '')}")
+        if result.get("reason"):
+            st.write(result["reason"])
+
+
+def _render_otc_camera_section(mode: str, min_confidence: float) -> None:
+    st.subheader("📷 Pocket Option Live Camera Auto-Scan")
+    st.caption(
+        f"Muda wa sasa (EAT): **{_eat_now().strftime('%H:%M:%S EAT')}** • "
+        "Signal ya OTC inaisha baada ya **dakika 5** kuanzia Enter At."
+    )
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        otc_pair = st.text_input(
+            "OTC Pair",
+            placeholder="Mfano: EURUSD OTC",
+            key="otc_pair_input",
+        )
+    with col_b:
+        timeframe = st.selectbox(
+            "Timeframe ya chart",
+            options=["1m", "5m"],
+            index=1,
+            key="otc_tf_select",
+        )
+
+    cam_photo = st.camera_input(
+        "Elekeza kamera kwenye chart kisha bonyeza Take Photo",
+        key="otc_live_camera_input",
+    )
+    uploaded_photo = st.file_uploader(
+        "Au chagua picha ya chart (PNG, JPG, JPEG)",
+        type=["png", "jpg", "jpeg"],
+        key="otc_chart_image_uploader",
+    )
+
+    source_image = cam_photo if cam_photo is not None else uploaded_photo
+    if source_image is None:
+        st.info("Bonyeza **Take Photo** kwenye kamera au chagua picha ya chati ili ichambuliwe na kutoa signal.")
+        return
+
+    pil_img = Image.open(source_image).convert("RGB")
+    st.image(
+        pil_img,
+        caption=f"{otc_pair.strip() or 'OTC Chart'} • {timeframe} • {mode}",
+        use_container_width=True,
+    )
+
+    analysis = analyze_chart_image(
+        image_source=pil_img,
+        timeframe=timeframe,
+        min_confidence=min_confidence,
+    )
+    if not analysis.get("ok"):
+        st.error(analysis.get("error", "Imeshindwa kuchambua picha ya chati."))
+        return
+
+    evaluated = evaluate_mode(
+        res=analysis,
+        min_conf=min_confidence,
+        mode=mode,
+        sr_info=analysis.get("sr_info"),
+    )
+
+    enter_at, expiry_at = _compute_entry_and_expiry(
+        timeframe=timeframe,
+        force_five_min_expiry=True,
+    )
+    raw_signal = str(analysis.get("signal_action", "WAIT")).upper()
+    final_percent = float(evaluated.get("percent", analysis.get("percent", 0.0)) or 0.0)
+    final_signal = raw_signal if evaluated.get("qualified") else "WAIT"
+
+    st.markdown("### 📊 Signal ya Moja kwa Moja (EAT)")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Signal", final_signal)
+    c2.metric("Confidence", f"{final_percent:.1f}%")
+    c3.metric("Enter At", enter_at)
+    c4.metric("Expiry (5m)", expiry_at)
+
+    if evaluated.get("reason"):
+        st.caption(evaluated["reason"])
+
+    votes = analysis.get("votes") or {}
+    if votes:
+        with st.expander("Angalia vipengele vilivyopatikana kwenye picha"):
+            for factor_name, vote_text in votes.items():
+                st.write(f"- **{factor_name}:** {vote_text}")
+
+
+def show_main_scanner() -> None:
+    st.markdown(LOGO_HTML, unsafe_allow_html=True)
+    top_left, top_right = st.columns([3, 1])
+    with top_left:
+        st.caption(f"Akaunti: **{st.session_state['logged_in_user']}** • Muda: **{_eat_now().strftime('%H:%M:%S EAT')}**")
+    with top_right:
+        if st.button("🚪 Logout", use_container_width=True):
+            st.session_state["logged_in_user"] = None
+            st.rerun()
+
+    source_mode = st.radio(
+        "Chanzo cha Uchambuzi",
+        options=[
+            "Soko la Kawaida (Auto Ticker)",
+            "Pocket Option Live Camera Auto-Scan",
+        ],
+        horizontal=True,
+        key="scanner_source_mode",
+    )
+
+    mode = st.selectbox(
+        "Strategy Mode",
+        options=ALL_MODES,
+        index=0,
+        key="scanner_strategy_mode",
+    )
+
+    st.divider()
+
+    if source_mode == "Soko la Kawaida (Auto Ticker)":
+        _render_auto_ticker_section(mode=mode, min_confidence=MIN_CONFIDENCE)
+    else:
+        _render_otc_camera_section(mode=mode, min_confidence=MIN_CONFIDENCE)
+
+
+init_db()
+if not st.session_state["logged_in_user"]:
+    show_auth_screen()
+else:
+    show_main_scanner()
