@@ -1,28 +1,33 @@
-import hashlib
-import random
-import smtplib
-import sqlite3
+import base64
 from datetime import datetime, timedelta
 from email.message import EmailMessage
-from pathlib import Path
-from zoneinfo import ZoneInfo
-import streamlit as st
-from signals import get_signal
+import hashlib
+import io
 import json
-import urllib.request
-import pandas as pd
-import yfinance as yf
+from pathlib import Path
+import random
 import re
+import smtplib
+import sqlite3
+import urllib.request
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+from PIL import Image
+import streamlit as st
+import streamlit.components.v1 as components
+import yfinance as yf
 
 try:
     import pytesseract
 except ImportError:
     pytesseract = None
-import base64
-import io
-import numpy as np
-from PIL import Image
-import streamlit.components.v1 as components
+
+try:
+    from signals import get_signal
+except ImportError:
+    get_signal = None
 
 st.set_page_config(
     page_title="Kimm Trader",
@@ -34,6 +39,8 @@ MIN_CONFIDENCE = 50.0
 DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
 if "logged_in_user" not in st.session_state:
     st.session_state["logged_in_user"] = None
+if "active_page" not in st.session_state:
+    st.session_state["active_page"] = "Home"
 
 # Orodha ya Timezone zinazoweza kuchaguliwa na mtumiaji
 TIMEZONE_OPTIONS = {
@@ -140,15 +147,15 @@ PAIR_MAP = {
 ALL_MODES = ["BALANCED", "TREND", "BREAKOUT"]
 
 
+def _utc_now() -> datetime:
+    return datetime.now(ZoneInfo("UTC")).replace(tzinfo=None)
+
+
 def hash_secret(value: str) -> str:
     return hashlib.sha256(value.strip().encode("utf-8")).hexdigest()
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
-def ensure_schema(conn):
+def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -169,27 +176,18 @@ def ensure_schema(conn):
     if "created_at" not in existing_cols:
         conn.execute("ALTER TABLE users ADD COLUMN created_at TEXT")
     conn.commit()
-def get_connection():
+
+
+def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     ensure_schema(conn)
     return conn
+
+
 def init_db() -> None:
     with get_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                username TEXT PRIMARY KEY,
-                full_name TEXT NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                password_hash TEXT NOT NULL,
-                otp_hash TEXT,
-                otp_expires_at TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.commit()
+        ensure_schema(conn)
 
 
 def send_otp_email(recipient_email: str, full_name: str, otp_code: str) -> tuple[bool, str]:
@@ -258,7 +256,7 @@ def create_user(username: str, full_name: str, email: str, password: str) -> tup
                 clean_name,
                 clean_email,
                 hash_secret(password),
-                datetime.utcnow().isoformat(),
+                _utc_now().isoformat(),
             ),
         )
         conn.commit()
@@ -304,7 +302,7 @@ def request_password_otp(email: str) -> tuple[bool, str]:
         return False, "Hakuna akaunti iliyosajiliwa na email hiyo."
 
     otp_code = f"{random.randint(100000, 999999)}"
-    expires_at = (datetime.utcnow() + timedelta(minutes=10)).isoformat()
+    expires_at = (_utc_now() + timedelta(minutes=10)).isoformat()
 
     sent, msg = send_otp_email(clean_email, user["full_name"], otp_code)
     if not sent:
@@ -335,7 +333,7 @@ def reset_password_with_otp(email: str, otp_code: str, new_password: str) -> tup
     if not user.get("otp_hash") or not user.get("otp_expires_at"):
         return False, "Bonyeza kwanza 'Tuma Msimbo (OTP)' kupata msimbo kwenye email."
 
-    if datetime.utcnow() > datetime.fromisoformat(user["otp_expires_at"]):
+    if _utc_now() > datetime.fromisoformat(user["otp_expires_at"]):
         return False, "Msimbo (OTP) umeisha muda wake (dakika 10). Omba mwingine."
 
     if user["otp_hash"] != hash_secret(clean_otp):
@@ -357,7 +355,9 @@ def resolve_ticker(user_pair: str) -> str:
         return PAIR_MAP[cleaned]
     if len(cleaned) == 6 and cleaned.isalpha():
         return f"{cleaned}=X"
-    return cleaned  
+    return cleaned
+
+
 @st.cache_data(ttl=120, show_spinner=False)
 def compute_support_resistance(ticker: str, interval: str, lookback: int = 25, near_pct: float = 0.002) -> dict:
     """Huhesabu Support na Resistance ya karibu kutoka kwenye data ya mishumaa ya yfinance."""
@@ -697,7 +697,8 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
             },
         }
     except Exception as e:
-        return {"ok": False, "error": f"Imeshindwa kuchambua picha ya chati: {e}"}           
+        return {"ok": False, "error": f"Imeshindwa kuchambua picha ya chati: {e}"}
+
 
 def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE, mode: str = "BALANCED", sr_info: dict | None = None) -> dict:
     raw_dir = str(res.get("direction", "NO DATA")).upper()
@@ -751,7 +752,21 @@ def evaluate_mode(res: dict, min_conf: float = MIN_CONFIDENCE, mode: str = "BALA
         "sr_detail": (sr_info or {}).get("detail", "S&R haikupatikana."),
     }
 
-def show_auth_screen():
+
+def _compute_entry_and_expiry(timeframe: str) -> tuple[str, str]:
+    now = datetime.now()
+    step_seconds = 60 if timeframe == "1m" else 300
+    current_epoch = int(now.timestamp())
+    next_slot_epoch = ((current_epoch // step_seconds) + 1) * step_seconds
+    seconds_left = next_slot_epoch - current_epoch
+
+    entry_epoch = next_slot_epoch + step_seconds if seconds_left < 15 else next_slot_epoch
+    entry_dt = datetime.fromtimestamp(entry_epoch)
+    expiry_dt = entry_dt + timedelta(seconds=step_seconds)
+    return entry_dt.strftime("%H:%M:%S"), expiry_dt.strftime("%H:%M:%S")
+
+
+def show_auth_screen() -> None:
     st.markdown(LOGO_HTML, unsafe_allow_html=True)
     st.caption("Jisajili kama wewe ni mgeni, au ingia kama tayari una akaunti")
 
@@ -773,8 +788,8 @@ def show_auth_screen():
                 else:
                     user = verify_login(identifier, password)
                     if user:
-                        st.session_state.logged_in_user = user["username"]
-                        st.session_state.active_page = "Home"
+                        st.session_state["logged_in_user"] = user["username"]
+                        st.session_state["active_page"] = "Home"
                         st.success("Umeingia kwa mafanikio!")
                         st.rerun()
                     else:
@@ -796,8 +811,8 @@ def show_auth_screen():
                 else:
                     ok, msg = create_user(new_username, full_name, email, new_password)
                     if ok:
-                        st.session_state.logged_in_user = new_username
-                        st.session_state.active_page = "Home"
+                        st.session_state["logged_in_user"] = new_username
+                        st.session_state["active_page"] = "Home"
                         st.success(msg)
                         st.rerun()
                     else:
@@ -833,698 +848,87 @@ def show_auth_screen():
                         st.error(msg)
 
 
-def render_mode_card(
-    mode_name: str,
-    pair_label: str,
-    res: dict,
-    mode_eval: dict,
-    entry_time_str: str,
-    tz_short: str,
-    sr_info: dict | None = None,
-):
-    qualified = mode_eval["qualified"]
-    decision = mode_eval["decision"]
-    raw_dir = mode_eval["raw_direction"]
-    percent = mode_eval["percent"]
-    reason = mode_eval["reason"]
-
-    with st.container(border=True):
-        st.markdown(f"### ⚙️ Mode: **{mode_name}**")
-
-        if qualified and decision == "BUY":
-            st.success(
-                f"🟢 **UAMUZI: BUY** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
-                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
-            )
-        elif qualified and decision == "SELL":
-            st.error(
-                f"🔴 **UAMUZI: SELL** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
-                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
-            )
-        else:
-            st.warning(
-                f"🟡 **UAMUZI: HAKUNA (Chini ya {MIN_CONFIDENCE:.0f}%)** — "
-                f"Hali ya sasa: **{raw_dir} ({percent:.1f}%)** • {reason}"
-            )
-
-        if res.get("price") is not None:
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Bei ya Sasa", res["price"])
-            c2.metric("Stop Loss (SL)", res["stop_loss"] if res["stop_loss"] is not None else "-")
-            c3.metric("Take Profit (TP)", res["take_profit"] if res["take_profit"] is not None else "-")
-
-            c4, c5 = st.columns(2)
-            c4.metric("RSI (14)", res.get("rsi", "-"))
-            c5.metric("ADX (14)", res.get("adx", "-"))
-
-        if sr_info and sr_info.get("support") is not None and sr_info.get("resistance") is not None:
-            s1, s2 = st.columns(2)
-            s1.metric("Support (S&R)", f"{sr_info['support']:.5f}")
-            s2.metric("Resistance (S&R)", f"{sr_info['resistance']:.5f}")
-            st.caption(f"🧭 {sr_info.get('detail', '')}")
-
-        votes = res.get("votes", {})
-        if votes:
-            with st.expander(f"Ona kura za viashiria ({mode_name})"):
-                st.dataframe(
-                    [{"Indicator / Strategy": k, "Signal": v} for k, v in votes.items()],
-                    use_container_width=True,
-                    hide_index=True,
-                )
-
-    with st.container(border=True):
-        st.markdown(f"### ⚙️ Mode: **{mode_name}**")
-
-        if qualified and decision == "BUY":
-            st.success(
-                f"🟢 **UAMUZI: BUY** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
-                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
-            )
-        elif qualified and decision == "SELL":
-            st.error(
-                f"🔴 **UAMUZI: SELL** ({pair_label}) — Nguvu: **{percent:.1f}%** (≥ {MIN_CONFIDENCE:.0f}%)\n\n"
-                f"⏰ **Enter at {entry_time_str} ({tz_short})** • {reason}"
-            )
-        else:
-            st.warning(
-                f"🟡 **UAMUZI: HAKUNA (Chini ya {MIN_CONFIDENCE:.0f}%)** — "
-                f"Hali ya sasa: **{raw_dir} ({percent:.1f}%)** • {reason}"
-            )
-
-        if res.get("price") is not None:
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Bei ya Sasa", res["price"])
-            c2.metric("Stop Loss (SL)", res["stop_loss"] if res["stop_loss"] is not None else "-")
-            c3.metric("Take Profit (TP)", res["take_profit"] if res["take_profit"] is not None else "-")
-
-            c4, c5 = st.columns(2)
-            c4.metric("RSI (14)", res.get("rsi", "-"))
-            c5.metric("ADX (14)", res.get("adx", "-"))
-
-        votes = res.get("votes", {})
-        if votes:
-            with st.expander(f"Ona kura za viashiria ({mode_name})"):
-                st.dataframe(
-                    [{"Indicator / Strategy": k, "Signal": v} for k, v in votes.items()],
-                    use_container_width=True,
-                    hide_index=True,
-                )
-
-
-def show_home_page(display_name: str):
-    st.subheader("🏠 Home — Karibu Kimm Trader")
-    st.write(f"Habari **{display_name}**, karibu kwenye dashibodi yako ya uchambuzi wa masoko.")
-
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Pairs Zinazopatikana", len(PAIR_MAP))
-    m2.metric("Kiwango cha Mode", f"≥ {MIN_CONFIDENCE:.0f}%")
-    m3.metric("Modes Zilizounganishwa", len(ALL_MODES))
-
-    with st.container(border=True):
-        st.markdown("### 📌 Mwongozo wa Haraka")
-        st.markdown(
-            "- **Modes Zote 3 (`BALANCED`, `TREND`, `BREAKOUT`):** Zinachambuliwa kwa pamoja ukibonyeza kuangalia signal.\n"
-            f"- **Sheria ya Signal Kuu:** Hutoka tu endapo modes zote 3 zinafikisha angalau **{MIN_CONFIDENCE:.0f}%** na zina mwelekeo mmoja (`BUY` au `SELL`).\n"
-            "- **Muda wa Kuingia (`Enter at`):** Huonyeshwa kulingana na **Timezone** uliyochagua na kukuachia muda wa kujiandaa."
-        )
-
-    if st.button("🚀 Nenda Kwenye Signals", type="primary", use_container_width=True):
-        st.session_state.active_page = "Signals"
-        st.rerun()
-        import urllib.request
-import json
-
-HIGH_IMPACT_EVENTS = {
-    "nfp", "non-farm payrolls", "cpi", "consumer price index", "fomc",
-    "interest rate", "ecb", "boe", "boj", "gdp", "unemployment rate",
-    "retail sales", "pmi"
-}
-
-
-def extract_pair_currencies(pair_str: str) -> set[str]:
-    """Hutoa sarafu kuu (mfano USD, EUR, GBP, JPY) kutoka kwenye pair kama EUR/USD au XAUUSD."""
-    if not pair_str:
-        return set()
-    clean = pair_str.upper().replace("/", "").replace("-", "").replace("_", "").strip()
-    if clean.startswith("XAU"):
-        return {"XAU", "USD"}
-    if clean.startswith("XAG"):
-        return {"XAG", "USD"}
-    if len(clean) >= 6:
-        return {clean[:3], clean[3:6]}
-    return {clean}
-
-
-def normalize_impact(raw_impact: str, event_name: str = "") -> str:
-    """Hupanga uzito wa news kuwa High, Medium, au Low."""
-    imp = (raw_impact or "").strip().lower()
-    ev = (event_name or "").strip().lower()
-    if imp in {"high", "red", "3"} or any(k in ev for k in HIGH_IMPACT_EVENTS):
-        return "High"
-    if imp in {"medium", "orange", "2"}:
-        return "Medium"
-    return "Low"
-
-
-def impact_badge(level: str) -> str:
-    """Hutengeneza badge ya rangi kulingana na uzito wa news."""
-    if level == "High":
-        return (
-            "<span style='background:#dc2626;color:#fff;padding:2px 8px;"
-            "border-radius:999px;font-size:11px;font-weight:700;'>🔴 HIGH</span>"
-        )
-    if level == "Medium":
-        return (
-            "<span style='background:#d97706;color:#fff;padding:2px 8px;"
-            "border-radius:999px;font-size:11px;font-weight:700;'>🟠 MEDIUM</span>"
-        )
-    return (
-        "<span style='background:#16a34a;color:#fff;padding:2px 8px;"
-        "border-radius:999px;font-size:11px;font-weight:700;'>🟢 LOW</span>"
-    )
-
-
-def fetch_forex_calendar() -> list[dict]:
-    """Huvuta kalenda ya news ya siku kutoka faireconomy.media na kuwa na fallback salama."""
-    url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
-    fallback_events = [
-        {"time_utc": "13:30", "currency": "USD", "impact": "High", "event": "CPI m/m"},
-        {"time_utc": "13:30", "currency": "USD", "impact": "High", "event": "Core CPI m/m"},
-        {"time_utc": "14:00", "currency": "EUR", "impact": "Medium", "event": "ECB Economic Bulletin"},
-        {"time_utc": "15:00", "currency": "GBP", "impact": "Medium", "event": "BOE MPC Member Speech"},
-        {"time_utc": "18:00", "currency": "USD", "impact": "High", "event": "FOMC Statement"},
-    ]
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        today_utc = datetime.now(ZoneInfo("UTC")).strftime("%Y-%m-%d")
-        parsed = []
-        for item in raw:
-            date_str = str(item.get("date", ""))
-            if today_utc and today_utc not in date_str:
-                continue
-            time_str = "00:00"
-            if "T" in date_str:
-                time_part = date_str.split("T", 1)[1]
-                time_str = time_part[:5]
-            parsed.append(
-                {
-                    "time_utc": time_str,
-                    "currency": str(item.get("country", "")).upper().strip(),
-                    "impact": str(item.get("impact", "Low")).strip(),
-                    "event": str(item.get("title", "")).strip(),
-                }
-            )
-        return parsed if parsed else fallback_events
-    except Exception:
-        return fallback_events
-
-def render_news_alert_and_calendar(selected_clean_pair: str, user_tz: ZoneInfo):
-    """Huonyesha onyo la news karibu na pair, kisha jedwali la rangi la news zote za siku."""
-    events = fetch_forex_calendar()
-    pair_currencies = extract_pair_currencies(selected_clean_pair)
-    now_user = datetime.now(user_tz)
-    tz_label = now_user.tzname() or str(user_tz)
-
-    localized_rows = []
-    upcoming_alerts = []
-
-    for ev in events:
-        try:
-            hh, mm = map(int, ev["time_utc"].split(":"))
-            ev_utc = datetime.now(ZoneInfo("UTC")).replace(
-                hour=hh, minute=mm, second=0, microsecond=0
-            )
-            ev_local = ev_utc.astimezone(user_tz)
-            diff_mins = (ev_local - now_user).total_seconds() / 60.0
-            saa_lokali = ev_local.strftime("%H:%M")
-        except Exception:
-            saa_lokali = ev["time_utc"]
-            diff_mins = None
-
-        level = normalize_impact(ev["impact"], ev["event"])
-        localized_rows.append(
-            {
-                "saa": saa_lokali,
-                "currency": ev["currency"],
-                "level": level,
-                "event": ev["event"],
-            }
-        )
-
-        # Tahadhari inapotokea habari ya pair husika ndani ya dakika 30 zijazo au dakika 15 zilizopita
-        if ev["currency"] in pair_currencies and diff_mins is not None:
-            if -15 <= diff_mins <= 30:
-                upcoming_alerts.append((ev, level, saa_lokali, int(round(diff_mins))))
-
-    for ev, level, saa_lokali, mins_left in upcoming_alerts:
-        if level == "High":
-            if mins_left > 0:
-                st.error(
-                    f"🔴 **HATARI KUBWA (HIGH NEWS — {ev['currency']}):** **{ev['event']}** "
-                    f"inakuja ndani ya **dakika {mins_left}** (saa **{saa_lokali} {tz_label}**)."
-                )
-            else:
-                st.error(
-                    f"🔴 **HATARI KUBWA (HIGH NEWS — {ev['currency']}):** **{ev['event']}** "
-                    f"imetoka takribani **dakika {abs(mins_left)}** zilizopita (saa **{saa_lokali} {tz_label}**)."
-                )
-        else:
-            st.warning(
-                f"🟠 **TAHADHARI YA NEWS ({level.upper()} — {ev['currency']}):** **{ev['event']}** "
-                f"saa **{saa_lokali} {tz_label}**."
-            )
-
-    with st.expander(f"📅 Forex Calendar — News Zote Za Leo ({tz_label})", expanded=True):
-        curr_filter = st.selectbox(
-            "Chuja kwa Sarafu (au acha ZOTE)",
-            ["ZOTE"] + sorted({r["currency"] for r in localized_rows if r["currency"]}),
-            index=0,
-        )
-        impact_filter = st.selectbox(
-            "Chuja kwa Uzito",
-            ["ZOTE", "High", "Medium", "Low"],
-            index=0,
-        )
-
-        filtered = [
-            r for r in localized_rows
-            if (curr_filter == "ZOTE" or r["currency"] == curr_filter)
-            and (impact_filter == "ZOTE" or r["level"] == impact_filter)
-        ]
-
-        if not filtered:
-            st.info("Hakuna news zinazolingana na chujio hilo kwa sasa.")
-            return
-
-        html_rows = []
-        for r in filtered:
-            row_bg = "#3b1219" if r["level"] == "High" else ("#33240b" if r["level"] == "Medium" else "#0f291e")
-            html_rows.append(
-                f"<tr style='background-color:{row_bg};border-bottom:1px solid rgba(255,255,255,0.08);'>"
-                f"<td style='padding:8px;font-weight:600;'>{r['saa']}</td>"
-                f"<td style='padding:8px;font-weight:700;'>{r['currency']}</td>"
-                f"<td style='padding:8px;'>{impact_badge(r['level'])}</td>"
-                f"<td style='padding:8px;'>{r['event']}</td>"
-                f"</tr>"
-            )
-
-        table_html = (
-            "<div style='overflow-x:auto;'>"
-            "<table style='width:100%;border-collapse:collapse;font-size:13px;'>"
-            "<thead><tr style='text-align:left;border-bottom:1px solid rgba(255,255,255,0.2);'>"
-            "<th style='padding:8px;'>Saa</th>"
-            "<th style='padding:8px;'>Sarafu</th>"
-            "<th style='padding:8px;'>Uzito</th>"
-            "<th style='padding:8px;'>Tukio</th>"
-            "</tr></thead>"
-            f"<tbody>{''.join(html_rows)}</tbody>"
-            "</table></div>"
-        )
-        st.markdown(table_html, unsafe_allow_html=True)
-        
-def read_candle_countdown(image):
-    if pytesseract is None:
-        return None
-
-    width, height = image.size
-
-    crop = image.crop((
-        int(width * 0.55),
-        0,
-        width,
-        int(height * 0.40)
-    ))
-
-    crop = crop.convert("RGB")
-    crop = crop.resize((crop.width * 4, crop.height * 4))
-
-    text = pytesseract.image_to_string(
-        crop,
-        config="--psm 11 -c tessedit_char_whitelist=0123456789:"
-    )
-
-    matches = re.findall(
-        r"(?<!\d)([0-5]?\d):([0-5]\d)(?!\d)",
-        text
-    )
-
-    if not matches:
-        return None
-
-    mm, ss = matches[-1]
-    total = int(mm) * 60 + int(ss)
-
-    return total if 0 < total <= 900 else None
-
-
-def get_last_video_frame(video_bytes, filename="chart.mp4"):
-    import cv2
-    import tempfile
-    import os
-
-    suffix = Path(filename).suffix or ".mp4"
-    temp_path = None
-
-    try:
-        with tempfile.NamedTemporaryFile(
-            suffix=suffix,
-            delete=False
-        ) as temp:
-            temp.write(video_bytes)
-            temp_path = temp.name
-
-        cap = cv2.VideoCapture(temp_path)
-
-        if not cap.isOpened():
-            return None
-
-        total_frames = int(
-            cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        )
-
-        if total_frames <= 0:
-            cap.release()
-            return None
-
-        cap.set(
-            cv2.CAP_PROP_POS_FRAMES,
-            total_frames - 1
-        )
-
-        success, frame = cap.read()
-        cap.release()
-
-        if not success:
-            return None
-
-        frame = cv2.cvtColor(
-            frame,
-            cv2.COLOR_BGR2RGB
-        )
-
-        return Image.fromarray(frame)
-
-    finally:
-        if temp_path and os.path.exists(temp_path):
-            os.remove(temp_path)
-
-def show_signals_page():
-    search_query = st.text_input(
-        "🔍 Tafuta Pair (andika jina la pair mfano: USDJPY, EURUSD, GBP, XAUUSD)",
-        placeholder="Andika hapa kutafuta pair...",
-    ).strip().upper().replace("/", "")
-
-    all_clean_pairs = list(PAIR_MAP.keys())
-
-    if search_query:
-        filtered_pairs = [p for p in all_clean_pairs if search_query in p.upper()]
-        if not filtered_pairs:
-            filtered_pairs = [search_query]
-    else:
-        filtered_pairs = all_clean_pairs
-
-    selected_clean_pair = st.selectbox(
-        f"Chagua Pair ({len(filtered_pairs)} zimepatikana)",
-        filtered_pairs,
-        index=0,
-    )
-
-    col1, col2 = st.columns(2)
-    with col1:
-        interval = st.selectbox(
-            "Timeframe ya Uchambuzi",
-            ["1m","3m", "5m", "15m", "1h", "4h", "1d"],
-            index=0,
-        )
-    with col2:
-        selected_tz_label = st.selectbox(
-            "🌍 Timezone",
-            list(TIMEZONE_OPTIONS.keys()),
-            index=0,
-        )
-
-        tz_name = TIMEZONE_OPTIONS[selected_tz_label]
-    user_tz = ZoneInfo(tz_name)
-
-    if selected_clean_pair:
-        render_news_alert_and_calendar(selected_clean_pair, user_tz)
-        scan_source = st.radio(
-        "Chanzo cha Uchambuzi",
-        ["Soko la Kawaida (Auto Ticker)", "Pocket Option Live Camera Auto-Scan"],
-        horizontal=True,
-    )
-
-    if scan_source == "Pocket Option Live Camera Auto-Scan":
-
-     st.subheader("📹 Pocket Option Video Analysis")
-
-    st.info(
-        "Rekodi chart yako ya Pocket Option, "
-        "kisha simamisha recording na upload video hapa."
-    )
-
-    otc_pair_input = st.text_input(
-        "OTC Pair",
-        placeholder="Mfano: EURUSD OTC",
-        key="otc_camera_pair"
-    )
-
-    otc_timeframe = st.selectbox(
-        "Timeframe ya chart",
-        ["1m", "5m", "15m"],
-        index=1,
-        key="otc_camera_tf"
-    )
-
-    st.caption(
-        "Rekodi video huku candle countdown ikionekana. "
-        "Simamisha recording ndani ya dakika moja ya mwisho."
-    )
-
-    video_file = st.file_uploader(
-        "📂 Chagua video ya chart",
-        type=["mp4", "mov", "webm"],
-        key="po_chart_video"
-    )
-
-    if video_file is not None:
-
-        video_bytes = video_file.getvalue()
-
-        st.video(video_bytes)
-
-        if st.button(
-            "🔍 ANALYZE VIDEO",
-            type="primary",
-            use_container_width=True
-        ):
-
-            with st.spinner("Inasoma frame ya mwisho..."):
-
-                final_frame = get_last_video_frame(
-                    video_bytes,
-                    video_file.name
-                )
-
-            if final_frame is None:
-                st.error("Imeshindwa kusoma video. Jaribu MP4 nyingine.")
-                st.stop()
-
-            st.image(
-                final_frame,
-                caption="Frame ya mwisho ya video",
-                use_container_width=True
-            )
-
-            countdown_seconds = read_candle_countdown(
-                final_frame
-            )
-
-            if countdown_seconds is None:
-                st.warning(
-                    "WAIT — Countdown haikusomeka. "
-                    "Hakikisha timer inaonekana vizuri."
-                )
-                st.stop()
-
-            timeframe_seconds = {
-                "1m": 60,
-                "5m": 300,
-                "15m": 900
-            }[otc_timeframe]
-
-            if countdown_seconds > timeframe_seconds:
-                st.warning("WAIT — Countdown haiendani na timeframe.")
-                st.stop()
-
-            st.success(
-                f"Countdown: {countdown_seconds // 60:02d}:"
-                f"{countdown_seconds % 60:02d}"
-            )
-
-            if countdown_seconds > 60:
-                st.warning(
-                    "WAIT — Bado zaidi ya dakika moja "
-                    "kabla candle kufunga."
-                )
-                st.stop()
-
-            with st.spinner("Inachambua chart..."):
-
-                chart_analysis = analyze_chart_image(
-                    final_frame,
-                    timeframe=otc_timeframe,
-                    min_confidence=50.0
-                )
-
-            if not chart_analysis.get("ok"):
-                st.error(
-                    chart_analysis.get(
-                        "error",
-                        "Analysis imeshindwa."
-                    )
-                )
-                st.stop()
-
-            action = chart_analysis.get(
-                "signal_action", "WAIT"
-            )
-
-            confidence = float(
-                chart_analysis.get("percent", 0) or 0
-            )
-
-            if action not in ("BUY", "SELL") or confidence < 50:
-                action = "WAIT"
-
-            st.subheader(
-                f"{otc_pair_input or 'POCKET OPTION OTC'} "
-                f"• {otc_timeframe.upper()}"
-            )
-
-            st.caption(
-                "Analysis imetokana na frame ya mwisho ya video. "
-                "Thibitisha countdown kwenye chart halisi."
-            )
-
-            if action == "BUY":
-                st.success(f"🟢 BUY • {confidence:.1f}%")
-
-            elif action == "SELL":
-                st.error(f"🔴 SELL • {confidence:.1f}%")
-
-            else:
-                st.warning(f"🟡 WAIT • {confidence:.1f}%")
-
-            with st.expander("Sababu za analysis"):
-                st.write(chart_analysis.get("reason", ""))
-
-                for name, value in chart_analysis.get(
-                    "votes", {}
-                ).items():
-                    st.write(f"- **{name}:** {value}")
-
-    st.stop()   
-    return
-
-    if st.button("SCAN SIGNAL", type="primary", use_container_width=True):
-        if not selected_clean_pair:
-            st.error("Tafadhali tafuta au chagua pair kwanza.")
-            return
-
-        yahoo_ticker = resolve_ticker(selected_clean_pair)
-
-        now_user_tz = datetime.now(user_tz)
-        minutes_to_add = 2 if now_user_tz.second >= 45 else 1
-        entry_user_tz = (now_user_tz + timedelta(minutes=minutes_to_add)).replace(second=0, microsecond=0)
-
-        checked_time_str = now_user_tz.strftime("%H:%M:%S")
-        entry_time_str = entry_user_tz.strftime("%H:%M")
-        tz_short = now_user_tz.tzname() or tz_name
-
-        results_by_mode = {}
-        evals_by_mode = {}
-
-        with st.spinner(f"Inachambua {selected_clean_pair} kwa kila mode..."):
-            for m in ALL_MODES:
-                res = get_signal(yahoo_ticker, interval=interval, mode=m)
-                results_by_mode[m] = res
-                evals_by_mode[m] = evaluate_mode(res, min_conf=MIN_CONFIDENCE)
-
-        st.subheader(f"📊 Matokeo ya {selected_clean_pair} ({interval})")
-        st.caption(
-            f"Imeangaliwa saa **{checked_time_str} ({tz_short})** • "
-            f"Kila mode inajitegemea (kiwango cha chini: **≥ {MIN_CONFIDENCE:.0f}%**) • "
-            f"Rejea kuu iliyozoeleka: **BALANCED**"
-        )
-
-        # Muhtasari wa haraka wa BALANCED (mode uliyozoea kuitumia)
-        bal_eval = evals_by_mode["BALANCED"]
-        if bal_eval["qualified"] and bal_eval["decision"] == "BUY":
-            st.success(
-                f"🟢 **BALANCED (Rejea Kuu): BUY** — Nguvu **{bal_eval['percent']:.1f}%** • "
-                f"⏰ **Enter at {entry_time_str} ({tz_short})**"
-            )
-        elif bal_eval["qualified"] and bal_eval["decision"] == "SELL":
-            st.error(
-                f"🔴 **BALANCED (Rejea Kuu): SELL** — Nguvu **{bal_eval['percent']:.1f}%** • "
-                f"⏰ **Enter at {entry_time_str} ({tz_short})**"
-            )
-        else:
-            st.info(
-                f"ℹ️ **BALANCED (Rejea Kuu):** Hali ya sasa ni **{bal_eval['raw_direction']} ({bal_eval['percent']:.1f}%)** "
-                f"(chini ya {MIN_CONFIDENCE:.0f}%). Angalia kadi za modes nyingine hapa chini."
-            )
-
-        for mode_name in ALL_MODES:
-            label_title = f"{mode_name} ⭐ (Rejea Kuu)" if mode_name == "BALANCED" else mode_name
-            render_mode_card(
-                label_title,
-                selected_clean_pair,
-                results_by_mode[mode_name],
-                evals_by_mode[mode_name],
-                entry_time_str,
-                tz_short,
-            )
-
-
-def show_main_app():
-    current_user = st.session_state.logged_in_user
-    user_record = get_user(current_user)
-    display_name = user_record["full_name"] if user_record else current_user
-
+def show_otc_camera_scanner() -> None:
+    st.markdown(LOGO_HTML, unsafe_allow_html=True)
     top_left, top_right = st.columns([3, 1])
     with top_left:
-        st.markdown(LOGO_HTML, unsafe_allow_html=True)
-        st.caption(f"Akaunti: **{display_name}**")
+        st.subheader("📷 OTC Live Camera Scan")
+        st.caption("Piga picha ya chati moja kwa moja (hakuna kurekodi video kubwa ya 200MB wala kuhifadhi video kwenye simu).")
     with top_right:
-        st.write("")
-        if st.button("Toka (Logout)", use_container_width=True):
-            st.session_state.logged_in_user = None
-            st.session_state.active_page = "Home"
+        if st.button("🚪 Logout", use_container_width=True):
+            st.session_state["logged_in_user"] = None
             st.rerun()
 
-    menu_choice = st.radio(
-        "Menu",
-        ["Home", "Signals"],
-        index=0 if st.session_state.active_page == "Home" else 1,
-        horizontal=True,
-        label_visibility="collapsed",
-        format_func=lambda x: "🏠 Home" if x == "Home" else "📊 Signals",
+    col_a, col_b, col_c = st.columns(3)
+    with col_a:
+        otc_pair = st.text_input("OTC Pair", placeholder="Mfano: EURUSD OTC", key="otc_pair_input")
+    with col_b:
+        timeframe = st.selectbox("Timeframe ya chart", options=["1m", "5m"], index=1, key="otc_tf_select")
+    with col_c:
+        mode = st.selectbox("Mode", options=ALL_MODES, index=0, key="otc_mode_select")
+
+    cam_photo = st.camera_input(
+        "Elekeza kamera kwenye chart kisha bonyeza Take Photo",
+        key="otc_live_camera_input",
     )
-    st.session_state.active_page = menu_choice
+    uploaded_photo = st.file_uploader(
+        "Au chagua picha ya chart (PNG, JPG, JPEG)",
+        type=["png", "jpg", "jpeg"],
+        key="otc_chart_image_uploader",
+    )
 
-    st.divider()
+    source_image = cam_photo if cam_photo is not None else uploaded_photo
+    if source_image is None:
+        st.info("Bonyeza **Take Photo** kwenye kamera au chagua picha ya chati ili ichambuliwe na kutoa signal.")
+        return
 
-    if st.session_state.active_page == "Home":
-        show_home_page(display_name)
-    else:
-        show_signals_page()
+    pil_img = Image.open(source_image).convert("RGB")
+    st.image(
+        pil_img,
+        caption=f"{otc_pair.strip() or 'OTC Chart'} • {timeframe} • {mode}",
+        use_container_width=True,
+    )
+
+    analysis = analyze_chart_image(
+        image_source=pil_img,
+        timeframe=timeframe,
+        min_confidence=MIN_CONFIDENCE,
+    )
+    if not analysis.get("ok"):
+        st.error(analysis.get("error", "Imeshindwa kuchambua picha ya chati."))
+        return
+
+    evaluated = evaluate_mode(
+        res=analysis,
+        min_conf=MIN_CONFIDENCE,
+        mode=mode,
+        sr_info=analysis.get("sr_info"),
+    )
+
+    enter_at, expiry_at = _compute_entry_and_expiry(timeframe)
+    raw_signal = str(analysis.get("signal_action", "WAIT")).upper()
+    final_percent = float(evaluated.get("percent", analysis.get("percent", 0.0)) or 0.0)
+    final_signal = raw_signal if evaluated.get("qualified") else "WAIT"
+
+    st.markdown("### 📊 Signal ya Moja kwa Moja")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Signal", final_signal)
+    c2.metric("Confidence", f"{final_percent:.1f}%")
+    c3.metric("Enter At", enter_at)
+    c4.metric("Expiry", expiry_at)
+
+    if evaluated.get("reason"):
+        st.caption(evaluated["reason"])
+
+    votes = analysis.get("votes") or {}
+    if votes:
+        with st.expander("Angalia vipengele vilivyopatikana kwenye picha"):
+            for factor_name, vote_text in votes.items():
+                st.write(f"- **{factor_name}:** {vote_text}")
 
 
-if st.session_state.get("logged_in_user"):
-    show_main_app()
-else:
+init_db()
+if not st.session_state["logged_in_user"]:
     show_auth_screen()
+else:
+    show_otc_camera_scanner()
