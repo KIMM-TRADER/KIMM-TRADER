@@ -16,6 +16,8 @@ import pandas as pd
 from PIL import Image
 import streamlit as st
 import yfinance as yf
+from PIL import Image, ImageDraw
+import numpy as np
 
 try:
     from signals import get_signal
@@ -450,65 +452,209 @@ def compute_support_resistance(
         return {"support": None, "resistance": None, "current": None, "zone": "UNKNOWN", "detail": "Hitilafu kuvuta data ya S&R."}
 
 
-def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: float = 50.0) -> dict:
+from PIL import Image, ImageDraw
+import numpy as np
+
+
+def _analyze_annotated_overlay(annotated_img: Image.Image, timeframe: str, min_confidence: float) -> dict:
+    """Huchambua moja kwa moja picha iliyochorwa (annotated_img) ili kutoa signal."""
+    w, h = annotated_img.size
+    small = annotated_img.resize((240, 140))
+    arr = np.asarray(small, dtype=np.float32)
+
+    r = arr[:, :, 0]
+    g = arr[:, :, 1]
+    b = arr[:, :, 2]
+
+    # 1. Soma mistari iliyochorwa ya Resistance (nyekundu) na Support (kijani angavu)
+    res_row_scores = np.sum((r > g + 55) & (r > b + 55) & (r > 160), axis=1)
+    sup_row_scores = np.sum((g > r + 45) & (g > b + 20) & (g > 155), axis=1)
+
+    res_y_small = float(np.argmax(res_row_scores)) if np.max(res_row_scores) > 15 else 20.0
+    sup_y_small = float(np.argmax(sup_row_scores)) if np.max(sup_row_scores) > 15 else 115.0
+    if sup_y_small <= res_y_small + 10:
+        sup_y_small = min(130.0, res_y_small + 40.0)
+
+    # 2. Soma mishumaa iliyochorwa (rangi za kijani na nyekundu za mishumaa)
+    green_mask = (g > r + 22) & (g > b + 18) & (g > 75)
+    red_mask = (r > g + 22) & (r > b + 18) & (r > 75)
+    candle_mask = green_mask | red_mask
+
+    colored_pixels = float(np.sum(candle_mask))
+    if colored_pixels < 120:
+        return {
+            "direction": "NEUTRAL",
+            "signal_action": "WAIT",
+            "percent": 0.0,
+            "reason": f"[{timeframe}] WAIT — Hakuna alama za kutosha kwenye picha iliyochorwa.",
+            "votes": {},
+            "sr_info": {"zone": "UNKNOWN", "detail": "Chati haikusomeka baada ya kuchora."},
+        }
+
+    cols_x = []
+    cols_y = []
+    cols_color = []
+    for x in range(240):
+        g_y = np.where(green_mask[:, x])[0]
+        r_y = np.where(red_mask[:, x])[0]
+        if len(g_y) >= 1 or len(r_y) >= 1:
+            cols_x.append(x)
+            if len(g_y) >= len(r_y):
+                cols_y.append(float(np.mean(g_y)))
+                cols_color.append(1)
+            else:
+                cols_y.append(float(np.mean(r_y)))
+                cols_color.append(-1)
+
+    latest_y_small = float(cols_y[-1]) if cols_y else ((res_y_small + sup_y_small) / 2.0)
+    span = max(8.0, sup_y_small - res_y_small)
+    pos_from_top = (latest_y_small - res_y_small) / span  # 0.0 = Resistance (juu), 1.0 = Support (chini)
+
+    if pos_from_top >= 0.72:
+        sr_signal = "BUY"
+        zone = "NEAR_SUPPORT"
+    elif pos_from_top <= 0.28:
+        sr_signal = "SELL"
+        zone = "NEAR_RESISTANCE"
+    else:
+        sr_signal = "NEUTRAL"
+        zone = "MID_RANGE"
+
+    # 3. Mwelekeo wa Trendline iliyochorwa kwenye picha
+    tl_signal = "NEUTRAL"
+    tl_label = "SIDEWAYS"
+    if len(cols_y) >= 6:
+        slope = float(np.polyfit(np.array(cols_x, dtype=np.float32), np.array(cols_y, dtype=np.float32), 1)[0])
+        if slope < -0.25:
+            tl_signal = "BUY"
+            tl_label = "BULLISH TRENDLINE"
+        elif slope > 0.25:
+            tl_signal = "SELL"
+            tl_label = "BEARISH TRENDLINE"
+
+    # 4. Mishumaa ya mwisho kwenye picha iliyochorwa
+    candle_signal = "NEUTRAL"
+    candle_label = "MIXED"
+    if len(cols_color) >= 3:
+        last_three = cols_color[-3:]
+        g_cnt = sum(1 for c in last_three if c == 1)
+        r_cnt = sum(1 for c in last_three if c == -1)
+        if g_cnt >= 2:
+            candle_signal = "BUY"
+            candle_label = "BULLISH CANDLES"
+        elif r_cnt >= 2:
+            candle_signal = "SELL"
+            candle_label = "BEARISH CANDLES"
+
+    # 5. Fair Value Gap (FVG) iliyochorwa (kisanduku chenye rangi ya FVG: cyan/amber/emerald)
+    fvg_signal = "NEUTRAL"
+    fvg_label = "NO FVG"
+    bull_fvg_px = float(np.sum((g > r + 35) & (b > r + 15) & (g > 110)))
+    bear_fvg_px = float(np.sum((r > g + 35) & (g > b + 10) & (r > 170)))
+    if bull_fvg_px > bear_fvg_px and bull_fvg_px > 40:
+        fvg_signal = "BUY"
+        fvg_label = "BULLISH FVG"
+    elif bear_fvg_px > bull_fvg_px and bear_fvg_px > 40:
+        fvg_signal = "SELL"
+        fvg_label = "BEARISH FVG"
+
+    factors = [
+        ("Support & Resistance", sr_signal, zone),
+        ("Trendline", tl_signal, tl_label),
+        ("Candlestick", candle_signal, candle_label),
+        ("Fair Value Gap", fvg_signal, fvg_label),
+    ]
+    active = [(n, s, d) for n, s, d in factors if s in ("BUY", "SELL")]
+
+    if not active:
+        return {
+            "direction": "NEUTRAL",
+            "signal_action": "WAIT",
+            "percent": 0.0,
+            "reason": f"[{timeframe}] WAIT — Hakuna mwelekeo wa wazi kwenye picha iliyochorwa.",
+            "votes": {},
+            "sr_info": {
+                "zone": zone,
+                "detail": f"Support {int(round(sup_y_small / 140 * h))}px • Resistance {int(round(res_y_small / 140 * h))}px • {zone}",
+            },
+        }
+
+    buy_items = [f"{n} ({d})" for n, s, d in active if s == "BUY"]
+    sell_items = [f"{n} ({d})" for n, s, d in active if s == "SELL"]
+    total = len(active)
+    buy_pct = round((len(buy_items) / total) * 100.0, 1)
+    sell_pct = round((len(sell_items) / total) * 100.0, 1)
+
+    if len(buy_items) > len(sell_items) and buy_pct >= min_confidence and zone != "NEAR_RESISTANCE":
+        action = "BUY"
+        pct = buy_pct
+        reason = f"[{timeframe}] BUY {pct}% ({len(buy_items)}/{total} kwenye picha iliyochorwa) — {' • '.join(buy_items)}"
+    elif len(sell_items) > len(buy_items) and sell_pct >= min_confidence and zone != "NEAR_SUPPORT":
+        action = "SELL"
+        pct = sell_pct
+        reason = f"[{timeframe}] SELL {pct}% ({len(sell_items)}/{total} kwenye picha iliyochorwa) — {' • '.join(sell_items)}"
+    else:
+        action = "WAIT"
+        pct = max(buy_pct, sell_pct)
+        reason = f"[{timeframe}] WAIT ({pct}%) — Hakuna mlingano wa kutosha (≥ {min_confidence:.0f}%) au S&R inapinga ({zone})."
+
+    return {
+        "direction": action if action in ("BUY", "SELL") else "NEUTRAL",
+        "signal_action": action,
+        "percent": pct,
+        "reason": reason,
+        "votes": {n: f"{s} — {d}" for n, s, d in active},
+        "sr_info": {
+            "zone": zone,
+            "detail": f"Support {int(round(sup_y_small / 140 * h))}px • Resistance {int(round(res_y_small / 140 * h))}px • {zone}",
+        },
+    }
+
+
+def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: float = 65.0) -> dict:
     try:
         if isinstance(image_source, Image.Image):
-            img = image_source.convert("RGB")
+            orig_img = image_source.convert("RGB")
         else:
-            img = Image.open(image_source).convert("RGB")
+            orig_img = Image.open(image_source).convert("RGB")
 
-        img_small = img.resize((240, 140))
+        annotated_img = orig_img.copy()
+        draw = ImageDraw.Draw(annotated_img, "RGBA")
+        orig_w, orig_h = annotated_img.size
+
+        w_small, h_small = 240, 140
+        img_small = orig_img.resize((w_small, h_small))
         arr = np.asarray(img_small, dtype=np.float32)
 
         r = arr[:, :, 0]
         g = arr[:, :, 1]
         b = arr[:, :, 2]
 
-        green_mask = (g > r + 22) & (g > b + 18) & (g > 80)
-        red_mask = (r > g + 22) & (r > b + 18) & (r > 80)
+        green_mask = (g > r + 22) & (g > b + 18) & (g > 75)
+        red_mask = (r > g + 22) & (r > b + 18) & (r > 75)
         candle_mask = green_mask | red_mask
 
-        green_count = float(np.sum(green_mask))
-        red_count = float(np.sum(red_mask))
-        colored_pixels = green_count + red_count
-
-        if colored_pixels < 120:
+        if float(np.sum(candle_mask)) < 120:
             return {
                 "ok": True,
                 "timeframe": timeframe,
                 "direction": "NEUTRAL",
                 "signal_action": "WAIT",
                 "percent": 0.0,
-                "buy_pct": 0.0,
-                "sell_pct": 0.0,
-                "buy_votes": 0,
-                "sell_votes": 0,
-                "total_factors": 0,
-                "price": None,
-                "stop_loss": None,
-                "take_profit": None,
-                "rsi": "-",
-                "adx": "-",
-                "reason": f"[{timeframe}] WAIT (0.0%) — Hakuna chati ya mishumaa ya kutosha mbele ya kamera.",
+                "reason": f"[{timeframe}] WAIT — Mishumaa haionekani wazi kwenye picha.",
                 "votes": {},
-                "sr_info": {
-                    "support": None,
-                    "resistance": None,
-                    "current": None,
-                    "zone": "UNKNOWN",
-                    "detail": f"Elekeza kamera kwenye chati ya {timeframe}.",
-                },
+                "annotated_image": annotated_img,
+                "sr_info": {"zone": "UNKNOWN", "detail": "Hakuna chati ya kutosha."},
             }
 
-        green_ratio = green_count / colored_pixels
-        red_ratio = red_count / colored_pixels
-
+        cols_x = []
         cols_y = []
         cols_color = []
-        for x in range(240):
+        for x in range(w_small):
             g_y = np.where(green_mask[:, x])[0]
             r_y = np.where(red_mask[:, x])[0]
             if len(g_y) >= 1 or len(r_y) >= 1:
+                cols_x.append(x)
                 if len(g_y) >= len(r_y):
                     cols_y.append(float(np.mean(g_y)))
                     cols_color.append(1)
@@ -516,212 +662,86 @@ def analyze_chart_image(image_source, timeframe: str = "5m", min_confidence: flo
                     cols_y.append(float(np.mean(r_y)))
                     cols_color.append(-1)
 
+        def to_orig_x(xs: float) -> int:
+            return int(max(0, min(orig_w - 1, round((xs / w_small) * orig_w))))
+
+        def to_orig_y(ys: float) -> int:
+            return int(max(0, min(orig_h - 1, round((ys / h_small) * orig_h))))
+
         all_y, _ = np.where(candle_mask)
-        top_y = float(np.percentile(all_y, 8))
-        bottom_y = float(np.percentile(all_y, 92))
-        latest_y = float(cols_y[-1]) if cols_y else float(np.percentile(all_y, 50))
+        top_y_small = float(np.percentile(all_y, 8))
+        bottom_y_small = float(np.percentile(all_y, 92))
 
-        resistance_level = round(max(1.0, min(99.0, (1.0 - top_y / 140.0) * 100.0)), 1)
-        support_level = round(max(1.0, min(99.0, (1.0 - bottom_y / 140.0) * 100.0)), 1)
-        current_level = round(max(1.0, min(99.0, (1.0 - latest_y / 140.0) * 100.0)), 1)
+        # 1. Chora Support & Resistance
+        res_y = to_orig_y(top_y_small)
+        sup_y = to_orig_y(bottom_y_small)
+        zone_pad = max(8, int(orig_h * 0.025))
 
-        span = max(5.0, resistance_level - support_level)
-        pos_in_range = (current_level - support_level) / span
-        if pos_in_range <= 0.30:
-            sr_signal = "BUY"
-            zone = "NEAR_SUPPORT"
-        elif pos_in_range >= 0.70:
-            sr_signal = "SELL"
-            zone = "NEAR_RESISTANCE"
-        else:
-            sr_signal = "NEUTRAL"
-            zone = "MID_RANGE"
-        sr_detail = f"[{timeframe}] Support {support_level} • Resistance {resistance_level} • {zone}"
+        draw.rectangle([0, max(0, res_y - zone_pad), orig_w, min(orig_h, res_y + zone_pad)], fill=(239, 68, 68, 45))
+        draw.line([(0, res_y), (orig_w, res_y)], fill=(239, 68, 68, 240), width=max(2, orig_w // 260))
+        draw.text((12, max(4, res_y - 18)), "RESISTANCE", fill=(254, 202, 202, 255))
 
-        ob_signal = "NEUTRAL"
-        ob_label = "NO CLEAR OB"
-        if len(cols_color) >= 4:
-            last_dir = cols_color[-1]
-            prev_slice = cols_color[-4:-1]
-            if last_dir == 1 and (-1 in prev_slice):
-                ob_signal = "BUY"
-                ob_label = "BULLISH ORDER BLOCK"
-            elif last_dir == -1 and (1 in prev_slice):
-                ob_signal = "SELL"
-                ob_label = "BEARISH ORDER BLOCK"
+        draw.rectangle([0, max(0, sup_y - zone_pad), orig_w, min(orig_h, sup_y + zone_pad)], fill=(16, 185, 129, 45))
+        draw.line([(0, sup_y), (orig_w, sup_y)], fill=(16, 185, 129, 240), width=max(2, orig_w // 260))
+        draw.text((12, min(orig_h - 18, sup_y + 6)), "SUPPORT", fill=(167, 243, 208, 255))
 
-        fvg_signal = "NEUTRAL"
-        fvg_label = "NO FVG"
-        if len(cols_y) >= 3:
-            gap_diff = cols_y[-3] - cols_y[-1]
-            if gap_diff > 5.0:
-                fvg_signal = "BUY"
-                fvg_label = "BULLISH FVG"
-            elif gap_diff < -5.0:
-                fvg_signal = "SELL"
-                fvg_label = "BEARISH FVG"
-
-        recent_colors = cols_color[-3:] if len(cols_color) >= 3 else cols_color
-        g_recent = sum(1 for c in recent_colors if c == 1)
-        r_recent = sum(1 for c in recent_colors if c == -1)
-        if g_recent >= 2 or (g_recent >= 1 and green_ratio > 0.55):
-            candle_signal = "BUY"
-            candle_label = "BULLISH CANDLES"
-        elif r_recent >= 2 or (r_recent >= 1 and red_ratio > 0.55):
-            candle_signal = "SELL"
-            candle_label = "BEARISH CANDLES"
-        else:
-            candle_signal = "NEUTRAL"
-            candle_label = "MIXED / DOJI"
-
-        if len(cols_y) >= 4:
-            y_arr = np.array(cols_y, dtype=np.float32)
-            x_idx = np.arange(len(y_arr), dtype=np.float32)
-            slope_y = float(np.polyfit(x_idx, y_arr, 1)[0])
-            if slope_y < -0.25:
-                trendline_signal = "BUY"
-                trendline_label = "BULLISH TRENDLINE"
-            elif slope_y > 0.25:
-                trendline_signal = "SELL"
-                trendline_label = "BEARISH TRENDLINE"
-            else:
-                trendline_signal = "NEUTRAL"
-                trendline_label = "FLAT / SIDEWAYS"
-        else:
-            trendline_signal = "NEUTRAL"
-            trendline_label = "INSUFFICIENT DATA"
-
+        # 2. Chora Trendline
         if len(cols_y) >= 6:
-            chunk = max(2, len(cols_y) // 3)
-            s1_min, s1_max = float(np.min(cols_y[:chunk])), float(np.max(cols_y[:chunk]))
-            s3_min, s3_max = float(np.min(cols_y[-chunk:])), float(np.max(cols_y[-chunk:]))
-            if (s3_max < s1_max - 2.0) and (s3_min < s1_min - 2.0):
-                ms_signal = "BUY"
-                ms_label = "BULLISH BOS (HH/HL)"
-            elif (s3_max > s1_max + 2.0) and (s3_min > s1_min + 2.0):
-                ms_signal = "SELL"
-                ms_label = "BEARISH BOS (LH/LL)"
-            else:
-                ms_signal = "NEUTRAL"
-                ms_label = "CONSOLIDATION / RANGE"
-        else:
-            ms_signal = "NEUTRAL"
-            ms_label = "RANGE"
-
-        liq_signal = "NEUTRAL"
-        liq_label = "NO SWEEP"
-        if len(cols_y) >= 5:
-            prior_high_y = float(np.min(cols_y[:-2]))
-            prior_low_y = float(np.max(cols_y[:-2]))
-            last_y_val = cols_y[-1]
-            prev_y_val = cols_y[-2]
-
-            if prev_y_val > prior_low_y + 1.5 and last_y_val < prior_low_y:
-                liq_signal = "BUY"
-                liq_label = "SELL-SIDE LIQUIDITY SWEEP"
-            elif prev_y_val < prior_high_y - 1.5 and last_y_val > prior_high_y:
-                liq_signal = "SELL"
-                liq_label = "BUY-SIDE LIQUIDITY SWEEP"
-
-        raw_factors = [
-            ("Support & Resistance", sr_signal, zone, (zone != "UNKNOWN") and (sr_signal in ("BUY", "SELL"))),
-            ("Order Block", ob_signal, ob_label, (ob_label != "NO CLEAR OB") and (ob_signal in ("BUY", "SELL"))),
-            ("Fair Value Gap", fvg_signal, fvg_label, (fvg_label != "NO FVG") and (fvg_signal in ("BUY", "SELL"))),
-            ("Candlestick Pattern", candle_signal, candle_label, (candle_label != "MIXED / DOJI") and (candle_signal in ("BUY", "SELL"))),
-            ("Trendline", trendline_signal, trendline_label, (trendline_label not in ("INSUFFICIENT DATA", "FLAT / SIDEWAYS")) and (trendline_signal in ("BUY", "SELL"))),
-            ("Market Structure", ms_signal, ms_label, (ms_label not in ("RANGE", "CONSOLIDATION / RANGE")) and (ms_signal in ("BUY", "SELL"))),
-            ("Liquidity Sweep", liq_signal, liq_label, (liq_label != "NO SWEEP") and (liq_signal in ("BUY", "SELL"))),
-        ]
-
-        active_factors = [(name, sig, detail) for name, sig, detail, ok_flag in raw_factors if ok_flag]
-        total_factors = len(active_factors)
-
-        if total_factors == 0:
-            return {
-                "ok": True,
-                "timeframe": timeframe,
-                "direction": "NEUTRAL",
-                "signal_action": "WAIT",
-                "percent": 0.0,
-                "buy_pct": 0.0,
-                "sell_pct": 0.0,
-                "buy_votes": 0,
-                "sell_votes": 0,
-                "total_factors": 0,
-                "price": None,
-                "stop_loss": None,
-                "take_profit": None,
-                "rsi": "-",
-                "adx": "-",
-                "reason": f"[{timeframe}] WAIT (0.0%) — Hakuna kipengele kilichopatikana wazi kwenye picha.",
-                "votes": {},
-                "sr_info": {
-                    "support": support_level,
-                    "resistance": resistance_level,
-                    "current": current_level,
-                    "zone": zone,
-                    "detail": sr_detail,
-                },
-            }
-
-        votes = {name: f"{sig} — {detail}" for name, sig, detail in active_factors}
-        buy_reasons = [f"{name} ({detail})" for name, sig, detail in active_factors if sig == "BUY"]
-        sell_reasons = [f"{name} ({detail})" for name, sig, detail in active_factors if sig == "SELL"]
-
-        buy_votes = len(buy_reasons)
-        sell_votes = len(sell_reasons)
-
-        buy_pct = round((buy_votes / total_factors) * 100.0, 1)
-        sell_pct = round((sell_votes / total_factors) * 100.0, 1)
-
-        if buy_votes > sell_votes and buy_pct >= min_confidence:
-            signal_action = "BUY"
-            direction = "BUY"
-            percent = buy_pct
-            reason_text = f"[{timeframe}] BUY {buy_pct}% ({buy_votes}/{total_factors}) — {' • '.join(buy_reasons)}"
-        elif sell_votes > buy_votes and sell_pct >= min_confidence:
-            signal_action = "SELL"
-            direction = "SELL"
-            percent = sell_pct
-            reason_text = f"[{timeframe}] SELL {sell_pct}% ({sell_votes}/{total_factors}) — {' • '.join(sell_reasons)}"
-        else:
-            signal_action = "WAIT"
-            direction = "NEUTRAL"
-            percent = max(buy_pct, sell_pct)
-            reason_text = (
-                f"[{timeframe}] WAIT ({percent}%) — Hakuna upande mmoja uliotimiza {min_confidence:.0f}% "
-                f"kati ya vipengele {total_factors} vilivyopo."
+            y_arr = np.array(cols_y, dtype=np.float32)
+            x_arr = np.array(cols_x, dtype=np.float32)
+            slope, intercept = np.polyfit(x_arr, y_arr, 1)
+            y_start_s = float(slope * float(x_arr[0]) + intercept)
+            y_end_s = float(slope * float(x_arr[-1]) + intercept)
+            tl_color = (34, 197, 94, 245) if slope < -0.25 else ((249, 115, 22, 245) if slope > 0.25 else (59, 130, 246, 240))
+            draw.line(
+                [(to_orig_x(float(x_arr[0])), to_orig_y(y_start_s)), (to_orig_x(float(x_arr[-1])), to_orig_y(y_end_s))],
+                fill=tl_color,
+                width=max(2, orig_w // 240),
             )
+
+        # 3. Weka alama kwenye Candlesticks za mwisho
+        if len(cols_color) >= 3:
+            for cx_s, cy_s, c_dir in zip(cols_x[-3:], cols_y[-3:], cols_color[-3:]):
+                ox, oy = to_orig_x(cx_s), to_orig_y(cy_s)
+                rad = max(5, orig_w // 120)
+                dot_col = (16, 185, 129, 235) if c_dir == 1 else (239, 68, 68, 235)
+                draw.ellipse([ox - rad, oy - rad, ox + rad, oy + rad], outline=dot_col, width=2)
+
+        # 4. Chora Fair Value Gap (FVG)
+        if len(cols_y) >= 4:
+            for idx in range(len(cols_y) - 1, 1, -1):
+                y_c1 = cols_y[idx - 2]
+                y_c3 = cols_y[idx]
+                diff = y_c1 - y_c3
+                if abs(diff) >= 6.0:
+                    x1 = to_orig_x(cols_x[idx - 2])
+                    x2 = min(orig_w, to_orig_x(cols_x[idx]) + max(24, orig_w // 25))
+                    y_top = to_orig_y(min(y_c1, y_c3))
+                    y_bot = to_orig_y(max(y_c1, y_c3))
+                    if diff > 0:
+                        box_fill, box_out = (56, 189, 248, 70), (56, 189, 248, 240)
+                    else:
+                        box_fill, box_out = (245, 158, 11, 70), (245, 158, 11, 240)
+                    draw.rectangle([x1, y_top, x2, y_bot], fill=box_fill, outline=box_out, width=2)
+                    draw.text((x1 + 4, max(4, y_top - 15)), "FVG", fill=box_out)
+                    break
+
+        # Changanua picha ile ile iliyochorwa (annotated_img) kupata signal
+        overlay_res = _analyze_annotated_overlay(annotated_img, timeframe=timeframe, min_confidence=min_confidence)
 
         return {
             "ok": True,
             "timeframe": timeframe,
-            "direction": direction,
-            "signal_action": signal_action,
-            "percent": percent,
-            "buy_pct": buy_pct,
-            "sell_pct": sell_pct,
-            "buy_votes": buy_votes,
-            "sell_votes": sell_votes,
-            "total_factors": total_factors,
-            "price": None,
-            "stop_loss": None,
-            "take_profit": None,
-            "rsi": "-",
-            "adx": "-",
-            "reason": reason_text,
-            "votes": votes,
-            "sr_info": {
-                "support": support_level,
-                "resistance": resistance_level,
-                "current": current_level,
-                "zone": zone,
-                "detail": sr_detail,
-            },
+            "direction": overlay_res["direction"],
+            "signal_action": overlay_res["signal_action"],
+            "percent": overlay_res["percent"],
+            "reason": overlay_res["reason"],
+            "votes": overlay_res["votes"],
+            "annotated_image": annotated_img,
+            "sr_info": overlay_res["sr_info"],
         }
     except Exception as exc:
-        return {"ok": False, "error": f"Imeshindwa kuchambua picha ya chati: {exc}"}
-
+        return {"ok": False, "error": f"Imeshindwa kuchora/kuchambua picha: {exc}"}
 
 def evaluate_mode(
     res: dict,
