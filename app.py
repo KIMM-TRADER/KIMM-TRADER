@@ -142,7 +142,6 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
-
 def ensure_schema(conn):
     conn.execute(
         """
@@ -153,13 +152,17 @@ def ensure_schema(conn):
             email TEXT UNIQUE,
             password_hash TEXT,
             otp_hash TEXT,
-            otp_expires_at TEXT
+            otp_expires_at TEXT,
+            created_at TEXT
         )
         """
     )
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+    }
+    if "created_at" not in existing_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN created_at TEXT")
     conn.commit()
-
-
 def get_connection():
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     ensure_schema(conn)
