@@ -10,7 +10,8 @@ import smtplib
 import sqlite3
 import urllib.request
 from zoneinfo import ZoneInfo
-
+from google import genai
+from google.genai import types
 import numpy as np
 import pandas as pd
 from PIL import Image
@@ -27,6 +28,102 @@ except ImportError:
 EAT_TZ = ZoneInfo("Africa/Dar_es_Salaam")
 MIN_CONFIDENCE = 50.0
 DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
+
+
+
+def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
+    """
+    Gemini Vision analysis for Pocket Option OTC chart.
+    Returns exactly one signal: BUY, SELL, or WAIT.
+    """
+
+    try:
+        api_key = st.secrets["GEMINI_API_KEY"]
+        client = genai.Client(api_key=api_key)
+
+        # Convert chart image to JPEG bytes
+        image_buffer = io.BytesIO()
+        image_source.convert("RGB").save(
+            image_buffer,
+            format="JPEG",
+            quality=90
+        )
+
+        image_part = types.Part.from_bytes(
+            data=image_buffer.getvalue(),
+            mime_type="image/jpeg"
+        )
+
+        prompt = f"""
+You are a technical chart analysis assistant for KIMM TRADER.
+
+Analyze the attached Pocket Option OTC chart.
+
+Pair: {pair}
+Timeframe: {timeframe}
+
+Examine only visible chart information:
+- Market trend and structure
+- Support and resistance
+- Order blocks
+- Fair Value Gaps (FVG)
+- Candlestick patterns
+- Breakouts and rejections
+- Momentum and conflicting signals
+
+IMPORTANT RULES:
+1. Return exactly one signal: BUY, SELL, or WAIT.
+2. Choose WAIT if the chart is unclear or evidence conflicts.
+3. Do not invent prices, indicators, candle times or patterns.
+4. Do not claim a guaranteed winning trade.
+5. Confidence is an assessment of chart clarity, not win probability.
+6. Do not assume a candle has closed unless this is clearly visible.
+
+Return valid JSON only, using this structure:
+{{
+    "signal": "BUY",
+    "confidence": 75,
+    "reason": "Brief explanation",
+    "observations": "Technical observations"
+}}
+"""
+
+        response = client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=[prompt, image_part],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.2
+            )
+        )
+
+        result = json.loads(response.text)
+
+        signal = str(result.get("signal", "WAIT")).upper().strip()
+
+        if signal not in ["BUY", "SELL", "WAIT"]:
+            signal = "WAIT"
+
+        try:
+            confidence = float(result.get("confidence", 0))
+            confidence = max(0, min(100, confidence))
+        except (TypeError, ValueError):
+            confidence = 0
+
+        return {
+            "signal": signal,
+            "confidence": confidence,
+            "reason": str(result.get("reason", "No explanation provided")),
+            "observations": str(result.get("observations", ""))
+        }
+
+    except Exception as e:
+        return {
+            "signal": "WAIT",
+            "confidence": 0,
+            "reason": "Gemini analysis failed. Check API key and internet connection.",
+            "observations": str(e)
+        }
 
 st.set_page_config(
     page_title="Kimm Trader",
@@ -1236,73 +1333,64 @@ def show_signals_page() -> None:
             type=["png", "jpg", "jpeg"],
             key="po_chart_upload",
         )
-        source_file = photo if photo is not None else uploaded_img
+        source_file = photo if photo is not None else uploaded_img 
+        
 
         if source_file is not None:
             try:
-                chart_image = Image.open(io.BytesIO(source_file.getvalue())).convert("RGB")
+                chart_image = Image.open(
+                    io.BytesIO(source_file.getvalue())
+                ).convert("RGB")
 
-                with st.spinner(f"Inachora S&R, Trendline, Candlesticks na FVG kwenye picha ({otc_timeframe})..."):
-                    chart_analysis = analyze_chart_image(
+                with st.spinner(
+                    f"Gemini AI inachambua chati ya {otc_pair_input} ({otc_timeframe})..."
+                ):
+                    chart_analysis = analyze_chart_with_gemini(
                         chart_image,
                         timeframe=otc_timeframe,
-                        min_confidence=MIN_CONFIDENCE,
+                        pair=otc_pair_input,
                     )
 
-                if not chart_analysis.get("ok"):
-                    st.error(chart_analysis.get("error", "Imeshindwa kuchambua picha."))
-                    return
+                action = chart_analysis.get("signal", "WAIT")
+                confidence = float(chart_analysis.get("confidence", 0))
+                label = otc_pair_input or "POCKET OPTION OTC"
 
-                rendered_chart = chart_analysis.get("annotated_image", chart_image)
                 st.image(
-                    rendered_chart,
-                    caption="Picha Iliyochorwa: Support/Resistance, Trendline, Candlesticks & FVG",
+                    chart_image,
+                    caption="Picha ya chati iliyochambuliwa na Gemini AI",
                     use_container_width=True,
                 )
 
-                evaluated = evaluate_mode(
-                    res=chart_analysis,
-                    min_conf=MIN_CONFIDENCE,
-                    mode=otc_mode,
-                    sr_info=chart_analysis.get("sr_info"),
+                entry_eat_dt, expiry_eat_dt = _compute_otc_window_eat(
+                    timeframe=otc_timeframe
                 )
 
-                entry_eat_dt, expiry_eat_dt = _compute_otc_window_eat(timeframe=otc_timeframe)
-                raw_action = str(chart_analysis.get("signal_action", "WAIT")).upper()
-                confidence = float(evaluated.get("percent", chart_analysis.get("percent", 0.0)) or 0.0)
-                action = raw_action if evaluated.get("qualified") and raw_action in ("BUY", "SELL") else "WAIT"
-                label = otc_pair_input or "POCKET OPTION OTC"
+                st.subheader(
+                    f"📊 {label} • {otc_timeframe.upper()} ({otc_mode})"
+                )
 
-                st.subheader(f"📊 {label} • {otc_timeframe.upper()} ({otc_mode})")
                 m1, m2, m3, m4 = st.columns(4)
                 m1.metric("Signal", action)
                 m2.metric("Confidence", f"{confidence:.1f}%")
                 m3.metric("Enter At (EAT)", entry_eat_dt.strftime("%H:%M:%S"))
-                m4.metric("Expiry (5m EAT)", expiry_eat_dt.strftime("%H:%M:%S"))
+                m4.metric("Expiry (EAT)", expiry_eat_dt.strftime("%H:%M:%S"))
 
                 if action == "BUY":
-                    st.success(
-                        f"🟢 **BUY** • {confidence:.1f}% • "
-                        f"⏰ Enter: **{entry_eat_dt.strftime('%H:%M:%S EAT')}** → Expiry: **{expiry_eat_dt.strftime('%H:%M:%S EAT')}**"
-                    )
+                    st.success(f"🟢 BUY • {confidence:.1f}%")
                 elif action == "SELL":
-                    st.error(
-                        f"🔴 **SELL** • {confidence:.1f}% • "
-                        f"⏰ Enter: **{entry_eat_dt.strftime('%H:%M:%S EAT')}** → Expiry: **{expiry_eat_dt.strftime('%H:%M:%S EAT')}**"
-                    )
+                    st.error(f"🔴 SELL • {confidence:.1f}%")
                 else:
-                    st.warning(
-                        f"🟡 **WAIT** • {confidence:.1f}% • "
-                        f"⏰ Enter: **{entry_eat_dt.strftime('%H:%M:%S EAT')}** → Expiry: **{expiry_eat_dt.strftime('%H:%M:%S EAT')}**"
-                    )
+                    st.warning(f"🟡 WAIT • {confidence:.1f}%")
 
                 with st.expander("Sababu na vipengele vya uchambuzi"):
-                    st.write(evaluated.get("reason", chart_analysis.get("reason", "")))
-                    for name, value in chart_analysis.get("votes", {}).items():
-                        st.write(f"- **{name}:** {value}")
+                    st.write(chart_analysis.get("reason", "Hakuna maelezo."))
+                    st.write(chart_analysis.get("observations", ""))
+
             except Exception as exc:
                 st.error(f"Hitilafu wakati wa kuchambua picha: {exc}")
+
         return
+
 
     if st.button("SCAN SIGNAL", type="primary", use_container_width=True):
         if not selected_clean_pair:
