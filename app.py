@@ -31,22 +31,29 @@ DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
 
 
 
+
 def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
     """
-    Gemini Vision analysis for Pocket Option OTC chart.
-    Returns exactly one signal: BUY, SELL, or WAIT.
+    KIMM TRADER Deep Analysis using Gemini Vision.
+    Returns BUY, SELL or WAIT.
     """
 
     try:
         api_key = st.secrets["GEMINI_API_KEY"]
+
         client = genai.Client(api_key=api_key)
 
-        # Convert chart image to JPEG bytes
+        # Optimize chart image
         image_buffer = io.BytesIO()
-        image_source.convert("RGB").save(
+
+        optimized_image = image_source.convert("RGB")
+        optimized_image.thumbnail((1280, 1280))
+
+        optimized_image.save(
             image_buffer,
             format="JPEG",
-            quality=90
+            quality=85,
+            optimize=True
         )
 
         image_part = types.Part.from_bytes(
@@ -55,55 +62,84 @@ def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
         )
 
         prompt = f"""
-You are a technical chart analysis assistant for KIMM TRADER.
+You are the advanced technical chart analyst for KIMM TRADER.
 
-Analyze the attached Pocket Option OTC chart.
-
-Pair: {pair}
-
+PAIR: {pair}
 CHART TIMEFRAME: {timeframe}
-TRADE EXPIRATION: 5 minutes
+TRADE EXPIRATION: 5 MINUTES
 
-IMPORTANT TIMEFRAME INSTRUCTIONS:
-- The chart uses 5-minute candles.
-- Each individual candle represents 5 minutes.
-- Analyze market structure using the 5-minute candles.
-- The intended trade expiration is 5 minutes.
-- Do not confuse chart timeframe with trade expiration.
-- Do not analyze this as a 1-minute chart.
+Each candle represents the selected chart timeframe.
+Analyze the 5-minute candle structure for a 5-minute trade expiration.
+Never confuse chart timeframe with trade expiration.
 
-Examine only visible chart information:
-- Market trend and structure
-- Support and resistance
-- Order blocks
-- Fair Value Gaps (FVG)
-- Candlestick patterns
-- Breakouts and rejections
-- Momentum and conflicting signals
+ANALYZE THESE SEVEN AREAS:
 
-IMPORTANT RULES:
-1. Return exactly one signal: BUY, SELL, or WAIT.
-2. Choose WAIT if the chart is unclear or evidence conflicts.
-3. Do not invent prices, indicators, candle times or patterns.
-4. Do not claim a guaranteed winning trade.
-5. Confidence is an assessment of chart clarity, not win probability.
-6. Do not assume a candle has closed unless this is clearly visible.
+1. MARKET TREND AND STRUCTURE:
+Identify uptrend, downtrend or sideways.
+Examine higher highs, higher lows, lower highs and lower lows.
 
-Return valid JSON only, using this structure:
+2. SUPPORT AND RESISTANCE:
+Identify important visible zones.
+Examine price reactions, retests and key levels.
+
+3. ORDER BLOCKS:
+Identify clear bullish and bearish order blocks.
+Check whether price has returned to these zones.
+
+4. FAIR VALUE GAPS:
+Identify visible bullish and bearish imbalances.
+Check mitigation and possible reactions.
+
+5. CANDLESTICK PATTERNS:
+Examine engulfing, pin bars, doji,
+rejection candles and other visible patterns.
+
+6. MOMENTUM ANALYSIS:
+Evaluate buying and selling pressure.
+Identify strong, weak or declining momentum.
+Do not invent indicators that are not visible.
+
+7. BREAKOUT AND REJECTION:
+Identify bullish and bearish breakouts.
+Distinguish confirmed breakouts from false breakouts.
+Examine rejection wicks and failed attempts.
+
+SIGNAL CONFLICT DETECTION:
+Compare all seven analysis areas.
+Identify bullish and bearish disagreements.
+Do not force a signal when evidence conflicts.
+Give WAIT when confirmation is insufficient.
+
+FINAL SIGNAL RULES:
+- BUY: convincing bullish evidence.
+- SELL: convincing bearish evidence.
+- WAIT: unclear chart, conflicting evidence or weak confirmation.
+
+Never invent prices, indicators or patterns.
+Never assume a candle has closed unless visible.
+Never guarantee a winning trade.
+
+Return valid JSON only:
+
 {{
     "signal": "BUY",
     "confidence": 75,
     "reason": "Brief explanation",
-    "observations": "Technical observations"
+    "observations": "Findings from all seven analysis areas"
 }}
+
+Confidence measures chart clarity, NOT win probability.
+Keep the response concise but technically meaningful.
 """
 
         response = client.models.generate_content(
-            model="gemini-3.8-flash",
+            model="gemini-3.5-flash-lite",
             contents=[prompt, image_part],
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
-                temperature=0.2
+                thinking_config=types.ThinkingConfig(
+                    thinking_level=types.ThinkingLevel.HIGH
+                )
             )
         )
 
@@ -131,9 +167,10 @@ Return valid JSON only, using this structure:
         return {
             "signal": "WAIT",
             "confidence": 0,
-            "reason": "Gemini analysis failed. Check API key and internet connection.",
+            "reason": "Gemini analysis failed.",
             "observations": str(e)
         }
+
 
 st.set_page_config(
     page_title="Kimm Trader",
