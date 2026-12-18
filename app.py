@@ -633,45 +633,89 @@ def analyze_forex_with_gemini(pair, interval, technical_results):
             "technical_analysis": technical_data
         }
 
+        
         prompt = f"""
-You are a professional Forex market analysis assistant.
-
-Analyze the supplied Forex market data carefully.
+You are KIMM TRADER, a professional short-term Forex prediction engine.
 
 PAIR: {pair}
-TIMEFRAME: {interval}
+CHART TIMEFRAME: {interval}
+PREDICTION HORIZON: THE NEXT 5 MINUTES.
+TRADE EXPIRATION: 5 MINUTES.
+
+YOUR MAIN OBJECTIVE:
+Predict whether the market price is more likely to move UP or DOWN
+during the next 5 minutes from the latest available market data.
+
+This is NOT a general long-term trend analysis.
 
 MARKET DATA:
 {json.dumps(market_payload, default=str)}
 
-YOUR TASK:
+ANALYSIS REQUIREMENTS:
 
-1. Independently analyze the OHLC candles.
-2. Identify market structure and trend direction.
-3. Examine momentum and possible reversals.
-4. Identify price action and possible breakout or rejection.
-5. Compare your analysis with the supplied technical indicators.
-6. Check whether the technical modes agree with your analysis.
-7. Do not invent support, resistance or price levels.
-8. Do not force a BUY or SELL when evidence is unclear.
+1. MARKET STRUCTURE:
+Identify the current structure, trend direction,
+higher highs, higher lows, lower highs and lower lows.
 
-FINAL DECISION:
-- BUY only when bullish evidence is convincing.
-- SELL only when bearish evidence is convincing.
-- WAIT when the market is unclear or analysis conflicts.
+2. MOMENTUM:
+Evaluate recent bullish and bearish candle strength.
+Determine which side currently has stronger pressure.
 
-Return ONLY valid JSON in this format:
+3. PRICE ACTION:
+Analyze the latest candles, rejection, engulfing,
+breakouts, retests and possible reversals.
+
+4. SUPPORT AND RESISTANCE:
+Identify nearby levels using supplied data.
+Do not invent price levels.
+
+5. SHORT-TERM PREDICTION:
+Focus specifically on the likely price direction
+over the next 5 minutes.
+
+6. TECHNICAL CONFIRMATION:
+Compare your independent analysis with:
+BALANCED, TREND and BREAKOUT.
+
+Do not assume that all three modes must agree.
+Explain any disagreement.
+
+DECISION RULES:
+
+BUY:
+Only when short-term bullish evidence is convincing
+and there is no major bearish obstacle.
+
+SELL:
+Only when short-term bearish evidence is convincing
+and there is no major bullish obstacle.
+
+WAIT:
+When evidence is weak, conflicting, or unclear.
+
+IMPORTANT:
+- Do not confuse the current trend with the next 5-minute prediction.
+- Do not force a trade.
+- Do not invent evidence.
+- Confidence is an analysis-strength score,
+  NOT a probability of winning.
+- If the data is delayed or insufficient, choose WAIT.
+
+RETURN ONLY VALID JSON:
 
 {{
     "decision": "BUY, SELL or WAIT",
     "confidence": 0,
     "agreement": "AGREE or DISAGREE",
+    "prediction_horizon": "NEXT 5 MINUTES",
     "market_structure": "Short explanation",
     "momentum": "Short explanation",
     "price_action": "Short explanation",
-    "reason": "Final explanation",
+    "reason": "Explain the expected next 5-minute direction",
     "risk_note": "Important market risk"
 }}
+"""
+
 
 Confidence is an analysis-strength score, NOT a probability of winning.
 """
@@ -687,12 +731,22 @@ Confidence is an analysis-strength score, NOT a probability of winning.
 
         result = json.loads(response.text)
 
-        decision = str(result.get("decision", "WAIT")).upper()
+        
+        decision = str(result.get("decision", "WAIT")).upper().strip()
+
+        prediction_horizon = str(
+            result.get("prediction_horizon", "")
+        ).upper().strip()
+
+        if prediction_horizon != "NEXT 5 MINUTES":
+            decision = "WAIT"
 
         if decision not in ["BUY", "SELL", "WAIT"]:
             decision = "WAIT"
 
         result["decision"] = decision
+        result["prediction_horizon"] = prediction_horizon
+
 
         return result
 
