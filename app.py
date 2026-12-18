@@ -32,15 +32,16 @@ DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
 
 
 
+
 def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
     """
-    KIMM TRADER Deep Analysis using Gemini Vision.
+    KIMM TRADER - Advanced Weighted Evidence Analysis.
+    Gemini Vision analysis for OTC trading.
     Returns BUY, SELL or WAIT.
     """
 
     try:
         api_key = st.secrets["GEMINI_API_KEY"]
-
         client = genai.Client(api_key=api_key)
 
         # Optimize chart image
@@ -62,74 +63,190 @@ def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
         )
 
         prompt = f"""
-You are the advanced technical chart analyst for KIMM TRADER.
+You are KIMM TRADER, an advanced OTC technical chart analyst.
 
 PAIR: {pair}
 CHART TIMEFRAME: {timeframe}
 TRADE EXPIRATION: 5 MINUTES
 
-Each candle represents the selected chart timeframe.
-Analyze the 5-minute candle structure for a 5-minute trade expiration.
+IMPORTANT:
+Each visible candle represents {timeframe}.
+Trade expiration is 5 minutes.
 Never confuse chart timeframe with trade expiration.
 
-ANALYZE THESE SEVEN AREAS:
+YOUR OBJECTIVE:
+Find the strongest available trading direction.
+Do not automatically choose WAIT whenever indicators disagree.
+Evaluate the total weight of bullish and bearish evidence.
 
-1. MARKET TREND AND STRUCTURE:
-Identify uptrend, downtrend or sideways.
-Examine higher highs, higher lows, lower highs and lower lows.
+================================
+ANALYSIS WEIGHTING
+================================
 
-2. SUPPORT AND RESISTANCE:
-Identify important visible zones.
-Examine price reactions, retests and key levels.
+1. MARKET STRUCTURE AND TREND: 25%
+- Higher highs and higher lows.
+- Lower highs and lower lows.
+- Trend direction and structural breaks.
 
-3. ORDER BLOCKS:
-Identify clear bullish and bearish order blocks.
-Check whether price has returned to these zones.
+2. MOMENTUM: 20%
+- Strength of bullish and bearish candles.
+- Buying and selling pressure.
+- Momentum acceleration or exhaustion.
 
-4. FAIR VALUE GAPS:
-Identify visible bullish and bearish imbalances.
-Check mitigation and possible reactions.
+3. SUPPORT AND RESISTANCE: 20%
+- Important visible zones.
+- Rejection and breakout behavior.
+- Distance between price and reaction zones.
 
-5. CANDLESTICK PATTERNS:
-Examine engulfing, pin bars, doji,
-rejection candles and other visible patterns.
+4. CANDLESTICK CONFIRMATION: 15%
+- Engulfing candles.
+- Pin bars.
+- Rejection candles.
+- Strong momentum candles.
 
-6. MOMENTUM ANALYSIS:
-Evaluate buying and selling pressure.
-Identify strong, weak or declining momentum.
-Do not invent indicators that are not visible.
+5. ORDER BLOCKS: 10%
+- Bullish and bearish order blocks.
+- Price reaction to visible zones.
 
-7. BREAKOUT AND REJECTION:
-Identify bullish and bearish breakouts.
-Distinguish confirmed breakouts from false breakouts.
-Examine rejection wicks and failed attempts.
+6. FAIR VALUE GAPS: 5%
+- Bullish and bearish imbalances.
+- Possible mitigation and reactions.
 
-SIGNAL CONFLICT DETECTION:
-Compare all seven analysis areas.
-Identify bullish and bearish disagreements.
-Do not force a signal when evidence conflicts.
-Give WAIT when confirmation is insufficient.
+7. BREAKOUT AND REJECTION: 5%
+- Confirmed breakout.
+- False breakout.
+- Rejection and retest.
 
-FINAL SIGNAL RULES:
-- BUY: convincing bullish evidence.
-- SELL: convincing bearish evidence.
-- WAIT: unclear chart, conflicting evidence or weak confirmation.
+================================
+DIRECTIONAL SCORING
+================================
 
-Never invent prices, indicators or patterns.
-Never assume a candle has closed unless visible.
-Never guarantee a winning trade.
+Calculate:
+- bullish_score from 0 to 100.
+- bearish_score from 0 to 100.
+
+Use the weighting system to compare the strength
+of bullish and bearish evidence.
+
+Do not penalize missing or invisible indicators.
+Do not invent technical patterns.
+
+================================
+CRITICAL SUPPORT AND RESISTANCE PROTECTION
+================================
+
+These rules have priority over directional scoring.
+
+1. NEVER issue SELL when price is directly testing
+a clearly visible strong support zone unless
+a convincing bearish breakdown is confirmed.
+
+2. NEVER issue BUY when price is directly testing
+a clearly visible strong resistance zone unless
+a convincing bullish breakout is confirmed.
+
+3. AT STRONG SUPPORT:
+- Look for bullish rejection.
+- Look for bullish engulfing.
+- Look for strong bullish momentum.
+- If sellers remain dominant but support has not
+broken, return WAIT.
+
+4. AT STRONG RESISTANCE:
+- Look for bearish rejection.
+- Look for bearish engulfing.
+- Look for strong bearish momentum.
+- If buyers remain dominant but resistance has not
+broken, return WAIT.
+
+5. BREAKOUT CONFIRMATION:
+A breakout must be supported by a visible candle
+close beyond the zone.
+
+A wick crossing the zone alone is NOT confirmation.
+
+6. If the breakout candle is still forming,
+do not treat the breakout as confirmed.
+
+7. Never confuse touching support with breaking support.
+Never confuse touching resistance with breaking resistance.
+
+8. If support or resistance cannot be identified clearly,
+do not invent a zone.
+
+These protection rules override BUY/SELL scoring.
+
+================================
+SIGNAL DECISION
+================================
+
+BUY:
+- Bullish score is at least 60.
+- Bullish score exceeds bearish score by at least 12.
+- No unresolved strong resistance rejection.
+- No critical bearish conflict.
+
+SELL:
+- Bearish score is at least 60.
+- Bearish score exceeds bullish score by at least 12.
+- No unresolved strong support rejection.
+- No critical bullish conflict.
+
+WAIT:
+- Both directional scores are weak.
+- Neither direction has sufficient advantage.
+- Price is trapped in unclear consolidation.
+- Price is testing important support or resistance
+without a clear directional reaction.
+- Chart is unreadable or essential evidence is missing.
+
+================================
+ADDITIONAL DECISION RULES
+================================
+
+1. Do not require all seven areas to agree.
+2. Give greater importance to market structure and momentum.
+3. A single minor conflicting indicator must not automatically
+cancel a strong directional setup.
+4. Do not SELL blindly into strong support.
+5. Do not BUY blindly into strong resistance.
+6. A strong breakout with supporting momentum can qualify
+even if a retest has not yet occurred.
+7. Do not assume an unclosed candle has confirmed a breakout.
+8. Distinguish a temporary pullback from a genuine reversal.
+9. Never manufacture a BUY or SELL just to avoid WAIT.
+10. Never guarantee winning trades.
+
+================================
+CONFIDENCE
+================================
+
+Confidence measures clarity and agreement of visible
+chart evidence, NOT probability of winning.
+
+Do not use confidence to bypass support and resistance
+protection rules.
+
+================================
+FINAL OUTPUT
+================================
 
 Return valid JSON only:
 
 {{
     "signal": "BUY",
     "confidence": 75,
-    "reason": "Brief explanation",
-    "observations": "Findings from all seven analysis areas"
+    "bullish_score": 75,
+    "bearish_score": 30,
+    "reason": "Brief technical explanation",
+    "observations": "Market structure, momentum, support,
+    resistance, order blocks, FVG and candle findings."
 }}
 
-Confidence measures chart clarity, NOT win probability.
-Keep the response concise but technically meaningful.
+Return exactly one signal:
+BUY, SELL or WAIT.
+
+Keep analysis concise and technically meaningful.
 """
 
         response = client.models.generate_content(
@@ -145,7 +262,9 @@ Keep the response concise but technically meaningful.
 
         result = json.loads(response.text)
 
-        signal = str(result.get("signal", "WAIT")).upper().strip()
+        signal = str(
+            result.get("signal", "WAIT")
+        ).upper().strip()
 
         if signal not in ["BUY", "SELL", "WAIT"]:
             signal = "WAIT"
@@ -156,20 +275,41 @@ Keep the response concise but technically meaningful.
         except (TypeError, ValueError):
             confidence = 0
 
+        try:
+            bullish_score = float(result.get("bullish_score", 0))
+            bullish_score = max(0, min(100, bullish_score))
+        except (TypeError, ValueError):
+            bullish_score = 0
+
+        try:
+            bearish_score = float(result.get("bearish_score", 0))
+            bearish_score = max(0, min(100, bearish_score))
+        except (TypeError, ValueError):
+            bearish_score = 0
+
         return {
             "signal": signal,
             "confidence": confidence,
-            "reason": str(result.get("reason", "No explanation provided")),
-            "observations": str(result.get("observations", ""))
+            "bullish_score": bullish_score,
+            "bearish_score": bearish_score,
+            "reason": str(
+                result.get("reason", "No explanation provided")
+            ),
+            "observations": str(
+                result.get("observations", "")
+            )
         }
 
     except Exception as e:
         return {
             "signal": "WAIT",
             "confidence": 0,
+            "bullish_score": 0,
+            "bearish_score": 0,
             "reason": "Gemini analysis failed.",
             "observations": str(e)
         }
+
 
 
 st.set_page_config(
