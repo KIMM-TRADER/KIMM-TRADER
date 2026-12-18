@@ -771,30 +771,28 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .block-container {
-            max-width: 1280px;
-            padding-top: 1.2rem;
-            padding-bottom: 2.5rem;
-        }
+    .block-container {
+        max-width: 1280px;
+        padding-top: 1.2rem;
+        padding-bottom: 2.5rem;
+    }
 
-        [data-testid="stCameraInput"] {
-            width: 100% !important;
-        }
+    [data-testid="stCameraInput"] {
+        width: 100% !important;
+    }
 
-        [data-testid="stCameraInput"] > div,
-        [data-testid="stCameraInput"] video,
-        [data-testid="stCameraInput"] canvas,
-        [data-testid="stCameraInput"] img {
-            width: 100% !important;
-            min-height: 520px !important;
-            max-height: 750px !important;
-            object-fit: cover !important;
-            border-radius: 14px !important;
-        }
+    [data-testid="stCameraInput"] > div,
+    [data-testid="stCameraInput"] video,
+    [data-testid="stCameraInput"] canvas,
+    [data-testid="stCameraInput"] img {
+        width: 100% !important;
+        min-height: 520px !important;
+        max-height: 750px !important;
+        object-fit: cover !important;
+        border-radius: 14px !important;
+    }
     </style>
     """,
-    unsafe_allow_html=True,
-)
     unsafe_allow_html=True,
 )
 
