@@ -717,8 +717,7 @@ RETURN ONLY VALID JSON:
 """
 
 
-Confidence is an analysis-strength score, NOT a probability of winning.
-"""
+
 
         response = client.models.generate_content(
             model="gemini-3.5-flash-lite",
