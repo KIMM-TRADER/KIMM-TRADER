@@ -138,7 +138,7 @@ Keep the response concise but technically meaningful.
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 thinking_config=types.ThinkingConfig(
-                    thinking_level=types.ThinkingLevel.HIGH
+                    thinking_level=types.ThinkingLevel.MEDIUM
                 )
             )
         )
