@@ -33,18 +33,22 @@ DB_PATH = Path(__file__).resolve().parent / "kimm_trader.db"
 
 
 
+
 def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
     """
-    KIMM TRADER - Advanced Weighted Evidence Analysis.
-    Gemini Vision analysis for OTC trading.
-    Returns BUY, SELL or WAIT.
+    KIMM TRADER - Weighted Signal Engine.
+    Gemini identifies evidence.
+    Python calculates percentages and applies S/R protection.
     """
 
     try:
         api_key = st.secrets["GEMINI_API_KEY"]
         client = genai.Client(api_key=api_key)
 
-        # Optimize chart image
+        # ==================================
+        # 1. OPTIMIZE CHART IMAGE
+        # ==================================
+
         image_buffer = io.BytesIO()
 
         optimized_image = image_source.convert("RGB")
@@ -62,191 +66,212 @@ def analyze_chart_with_gemini(image_source, timeframe="5m", pair="OTC"):
             mime_type="image/jpeg"
         )
 
+        # ==================================
+        # 2. ANALYSIS WEIGHTS
+        # ==================================
+
+        weights = {
+            "market_structure": 25,
+            "momentum": 20,
+            "support_resistance": 20,
+            "candlestick": 15,
+            "order_block": 10,
+            "fvg": 5,
+            "breakout_rejection": 5
+        }
+
+        core_factors = {
+            "market_structure",
+            "momentum",
+            "support_resistance",
+            "candlestick"
+        }
+
+        # ==================================
+        # 3. GEMINI ANALYSIS PROMPT
+        # ==================================
+
         prompt = f"""
-You are KIMM TRADER, an advanced OTC technical chart analyst.
+You are KIMM TRADER, an advanced OTC chart analyst.
 
 PAIR: {pair}
 CHART TIMEFRAME: {timeframe}
-TRADE EXPIRATION: 5 MINUTES
+TRADE EXPIRATION: 5 MINUTES.
 
-IMPORTANT:
 Each visible candle represents {timeframe}.
 Trade expiration is 5 minutes.
-Never confuse chart timeframe with trade expiration.
 
-YOUR OBJECTIVE:
-Find the strongest available trading direction.
-Do not automatically choose WAIT whenever indicators disagree.
-Evaluate the total weight of bullish and bearish evidence.
+Analyze the uploaded chart carefully.
 
-================================
-ANALYSIS WEIGHTING
-================================
+IMPORTANT:
+Not all seven indicators must be visible.
+Do not invent invisible indicators.
+Evaluate only evidence that can actually be seen.
 
-1. MARKET STRUCTURE AND TREND: 25%
-- Higher highs and higher lows.
-- Lower highs and lower lows.
-- Trend direction and structural breaks.
+ANALYZE THESE SEVEN FACTORS:
 
-2. MOMENTUM: 20%
-- Strength of bullish and bearish candles.
-- Buying and selling pressure.
-- Momentum acceleration or exhaustion.
+1. MARKET STRUCTURE:
+Trend, higher highs, higher lows, lower highs,
+lower lows and structural breaks.
 
-3. SUPPORT AND RESISTANCE: 20%
-- Important visible zones.
-- Rejection and breakout behavior.
-- Distance between price and reaction zones.
+2. MOMENTUM:
+Bullish and bearish candle strength,
+buying and selling pressure.
 
-4. CANDLESTICK CONFIRMATION: 15%
-- Engulfing candles.
-- Pin bars.
-- Rejection candles.
-- Strong momentum candles.
+3. SUPPORT AND RESISTANCE:
+Visible support zones, resistance zones,
+rejections and breakout behavior.
 
-5. ORDER BLOCKS: 10%
-- Bullish and bearish order blocks.
-- Price reaction to visible zones.
+4. CANDLESTICK:
+Engulfing, pin bars, rejection candles,
+and other visible candle patterns.
 
-6. FAIR VALUE GAPS: 5%
-- Bullish and bearish imbalances.
-- Possible mitigation and reactions.
+5. ORDER BLOCK:
+Visible bullish or bearish order blocks.
 
-7. BREAKOUT AND REJECTION: 5%
-- Confirmed breakout.
-- False breakout.
-- Rejection and retest.
+6. FAIR VALUE GAP:
+Visible bullish or bearish imbalance.
 
-================================
-DIRECTIONAL SCORING
-================================
+7. BREAKOUT AND REJECTION:
+Breakouts, failed breakouts, retests and rejections.
 
-Calculate:
-- bullish_score from 0 to 100.
-- bearish_score from 0 to 100.
+FOR EACH FACTOR RETURN:
 
-Use the weighting system to compare the strength
-of bullish and bearish evidence.
+visible: true or false
+direction: BUY, SELL or NEUTRAL
+strength: 1, 2 or 3
+evidence: brief explanation
 
-Do not penalize missing or invisible indicators.
-Do not invent technical patterns.
+Strength:
+1 = Weak evidence
+2 = Moderate evidence
+3 = Strong evidence
 
-================================
-CRITICAL SUPPORT AND RESISTANCE PROTECTION
-================================
+If a factor is not visible:
+visible = false
+direction = NEUTRAL
+strength = 0
 
-These rules have priority over directional scoring.
+IMPORTANT:
+A factor with no visible evidence must not vote.
 
-1. NEVER issue SELL when price is directly testing
-a clearly visible strong support zone unless
-a convincing bearish breakdown is confirmed.
+========================================
+SUPPORT AND RESISTANCE PROTECTION
+========================================
 
-2. NEVER issue BUY when price is directly testing
-a clearly visible strong resistance zone unless
-a convincing bullish breakout is confirmed.
+This protection has priority over all scores.
 
-3. AT STRONG SUPPORT:
-- Look for bullish rejection.
-- Look for bullish engulfing.
-- Look for strong bullish momentum.
-- If sellers remain dominant but support has not
-broken, return WAIT.
+Identify the current price position:
 
-4. AT STRONG RESISTANCE:
-- Look for bearish rejection.
-- Look for bearish engulfing.
-- Look for strong bearish momentum.
-- If buyers remain dominant but resistance has not
-broken, return WAIT.
+AT_SUPPORT
+AT_RESISTANCE
+BETWEEN
+SUPPORT_BROKEN
+RESISTANCE_BROKEN
+UNKNOWN
 
-5. BREAKOUT CONFIRMATION:
-A breakout must be supported by a visible candle
-close beyond the zone.
+Rules:
 
-A wick crossing the zone alone is NOT confirmation.
+1. If price is AT_SUPPORT, SELL is blocked
+unless a confirmed bearish breakdown exists.
 
-6. If the breakout candle is still forming,
-do not treat the breakout as confirmed.
+2. If price is AT_RESISTANCE, BUY is blocked
+unless a confirmed bullish breakout exists.
 
-7. Never confuse touching support with breaking support.
-Never confuse touching resistance with breaking resistance.
+3. A wick crossing a zone is NOT a confirmed breakout.
 
-8. If support or resistance cannot be identified clearly,
-do not invent a zone.
+4. A breakout requires a visible candle close
+beyond the support or resistance zone.
 
-These protection rules override BUY/SELL scoring.
+5. If the candle is still forming, do not
+claim that its breakout is confirmed.
 
-================================
-SIGNAL DECISION
-================================
+6. A bullish rejection at support can support BUY
+when other evidence agrees.
 
-BUY:
-- Bullish score is at least 60.
-- Bullish score exceeds bearish score by at least 12.
-- No unresolved strong resistance rejection.
-- No critical bearish conflict.
+7. A bearish rejection at resistance can support SELL
+when other evidence agrees.
 
-SELL:
-- Bearish score is at least 60.
-- Bearish score exceeds bullish score by at least 12.
-- No unresolved strong support rejection.
-- No critical bullish conflict.
+8. Never allow multiple indicator votes to override
+these support and resistance protection rules.
 
-WAIT:
-- Both directional scores are weak.
-- Neither direction has sufficient advantage.
-- Price is trapped in unclear consolidation.
-- Price is testing important support or resistance
-without a clear directional reaction.
-- Chart is unreadable or essential evidence is missing.
+Return these fields:
 
-================================
-ADDITIONAL DECISION RULES
-================================
+position: one of the six position values above.
+breakout_confirmed: true or false.
+candle_closed: true or false.
+explanation: brief explanation.
 
-1. Do not require all seven areas to agree.
-2. Give greater importance to market structure and momentum.
-3. A single minor conflicting indicator must not automatically
-cancel a strong directional setup.
-4. Do not SELL blindly into strong support.
-5. Do not BUY blindly into strong resistance.
-6. A strong breakout with supporting momentum can qualify
-even if a retest has not yet occurred.
-7. Do not assume an unclosed candle has confirmed a breakout.
-8. Distinguish a temporary pullback from a genuine reversal.
-9. Never manufacture a BUY or SELL just to avoid WAIT.
-10. Never guarantee winning trades.
+If unclear, use UNKNOWN and false.
 
-================================
-CONFIDENCE
-================================
+========================================
+OUTPUT FORMAT
+========================================
 
-Confidence measures clarity and agreement of visible
-chart evidence, NOT probability of winning.
+Return valid JSON only.
 
-Do not use confidence to bypass support and resistance
-protection rules.
-
-================================
-FINAL OUTPUT
-================================
-
-Return valid JSON only:
+Use exactly this structure:
 
 {{
-    "signal": "BUY",
-    "confidence": 75,
-    "bullish_score": 75,
-    "bearish_score": 30,
-    "reason": "Brief technical explanation",
-    "observations": "Market structure, momentum, support,
-    resistance, order blocks, FVG and candle findings."
+    "factors": {{
+        "market_structure": {{
+            "visible": true,
+            "direction": "BUY",
+            "strength": 3,
+            "evidence": "Clear bullish structure"
+        }},
+        "momentum": {{
+            "visible": true,
+            "direction": "BUY",
+            "strength": 2,
+            "evidence": "Bullish momentum"
+        }},
+        "support_resistance": {{
+            "visible": true,
+            "direction": "NEUTRAL",
+            "strength": 0,
+            "evidence": "Price between zones"
+        }},
+        "candlestick": {{
+            "visible": true,
+            "direction": "BUY",
+            "strength": 2,
+            "evidence": "Bullish rejection"
+        }},
+        "order_block": {{
+            "visible": false,
+            "direction": "NEUTRAL",
+            "strength": 0,
+            "evidence": "Not clearly visible"
+        }},
+        "fvg": {{
+            "visible": false,
+            "direction": "NEUTRAL",
+            "strength": 0,
+            "evidence": "Not visible"
+        }},
+        "breakout_rejection": {{
+            "visible": false,
+            "direction": "NEUTRAL",
+            "strength": 0,
+            "evidence": "Not visible"
+        }}
+    }},
+    "market_position": {{
+        "position": "BETWEEN",
+        "breakout_confirmed": false,
+        "candle_closed": false,
+        "explanation": "Price is between visible zones"
+    }},
+    "reason": "Brief analysis",
+    "observations": "Technical observations"
 }}
 
-Return exactly one signal:
-BUY, SELL or WAIT.
+Do not calculate final percentages.
+Python will calculate all scores.
 
-Keep analysis concise and technically meaningful.
+Never force BUY or SELL.
+Never invent evidence.
 """
 
         response = client.models.generate_content(
@@ -262,53 +287,283 @@ Keep analysis concise and technically meaningful.
 
         result = json.loads(response.text)
 
-        signal = str(
-            result.get("signal", "WAIT")
+        # ==================================
+        # 4. EXTRACT FACTOR EVIDENCE
+        # ==================================
+
+        factors = result.get("factors", {})
+
+        if not isinstance(factors, dict):
+            raise ValueError("Invalid Gemini factor structure")
+
+        buy_points = 0.0
+        sell_points = 0.0
+
+        buy_weight = 0
+        sell_weight = 0
+
+        buy_count = 0
+        sell_count = 0
+
+        visible_weight = 0
+        factor_votes = []
+
+        for factor, weight in weights.items():
+
+            data = factors.get(factor, {})
+
+            if not isinstance(data, dict):
+                continue
+
+            if data.get("visible") is not True:
+                continue
+
+            direction = str(
+                data.get("direction", "NEUTRAL")
+            ).upper().strip()
+
+            if direction not in ["BUY", "SELL", "NEUTRAL"]:
+                continue
+
+            try:
+                strength = int(data.get("strength", 0))
+            except (TypeError, ValueError):
+                strength = 0
+
+            if strength < 1 or strength > 3:
+                continue
+
+            visible_weight += weight
+
+            factor_votes.append({
+                "factor": factor,
+                "direction": direction,
+                "strength": strength,
+                "weight": weight,
+                "evidence": str(data.get("evidence", ""))
+            })
+
+            weighted_points = weight * (strength / 3)
+
+            if direction == "BUY":
+                buy_points += weighted_points
+                buy_weight += weight
+                buy_count += 1
+
+            elif direction == "SELL":
+                sell_points += weighted_points
+                sell_weight += weight
+                sell_count += 1
+
+        # ==================================
+        # 5. CALCULATE PERCENTAGES
+        # ==================================
+
+        total_directional_points = buy_points + sell_points
+
+        if total_directional_points > 0:
+
+            buy_percentage = (
+                buy_points / total_directional_points
+            ) * 100
+
+            sell_percentage = (
+                sell_points / total_directional_points
+            ) * 100
+
+        else:
+            buy_percentage = 0
+            sell_percentage = 0
+
+        buy_percentage = round(buy_percentage, 1)
+        sell_percentage = round(sell_percentage, 1)
+
+        # ==================================
+        # 6. DIRECTIONAL EVIDENCE CHECK
+        # ==================================
+
+        buy_core = any(
+            vote["factor"] in core_factors
+            and vote["direction"] == "BUY"
+            for vote in factor_votes
+        )
+
+        sell_core = any(
+            vote["factor"] in core_factors
+            and vote["direction"] == "SELL"
+            for vote in factor_votes
+        )
+
+        buy_qualified = (
+            buy_count >= 2
+            and buy_core
+            and buy_weight >= 30
+            and buy_percentage >= 60
+            and (buy_percentage - sell_percentage) >= 12
+        )
+
+        sell_qualified = (
+            sell_count >= 2
+            and sell_core
+            and sell_weight >= 30
+            and sell_percentage >= 60
+            and (sell_percentage - buy_percentage) >= 12
+        )
+
+        # ==================================
+        # 7. SUPPORT & RESISTANCE PROTECTION
+        # ==================================
+
+        market_position = result.get("market_position", {})
+
+        if not isinstance(market_position, dict):
+            market_position = {}
+
+        position = str(
+            market_position.get("position", "UNKNOWN")
         ).upper().strip()
 
-        if signal not in ["BUY", "SELL", "WAIT"]:
-            signal = "WAIT"
+        breakout_confirmed = (
+            market_position.get("breakout_confirmed") is True
+        )
 
-        try:
-            confidence = float(result.get("confidence", 0))
-            confidence = max(0, min(100, confidence))
-        except (TypeError, ValueError):
-            confidence = 0
+        candle_closed = (
+            market_position.get("candle_closed") is True
+        )
 
-        try:
-            bullish_score = float(result.get("bullish_score", 0))
-            bullish_score = max(0, min(100, bullish_score))
-        except (TypeError, ValueError):
-            bullish_score = 0
+        confirmed_breakout = (
+            breakout_confirmed and candle_closed
+        )
 
-        try:
-            bearish_score = float(result.get("bearish_score", 0))
-            bearish_score = max(0, min(100, bearish_score))
-        except (TypeError, ValueError):
-            bearish_score = 0
+        # ==================================
+        # 8. FINAL SIGNAL DECISION
+        # ==================================
+
+        signal = "WAIT"
+
+        protection_reason = ""
+
+        if buy_qualified:
+
+            if position == "AT_RESISTANCE":
+                if not confirmed_breakout:
+                    protection_reason = (
+                        "BUY blocked: price is testing resistance "
+                        "without a confirmed breakout."
+                    )
+                else:
+                    signal = "BUY"
+
+            elif position == "RESISTANCE_BROKEN":
+                if confirmed_breakout:
+                    signal = "BUY"
+                else:
+                    protection_reason = (
+                        "BUY blocked: resistance breakout "
+                        "is not confirmed."
+                    )
+
+            elif position == "SUPPORT_BROKEN":
+                protection_reason = (
+                    "BUY blocked: support has been broken."
+                )
+
+            elif position == "AT_SUPPORT":
+                signal = "BUY"
+
+            else:
+                signal = "BUY"
+
+        elif sell_qualified:
+
+            if position == "AT_SUPPORT":
+                if not confirmed_breakout:
+                    protection_reason = (
+                        "SELL blocked: price is testing support "
+                        "without a confirmed breakdown."
+                    )
+                else:
+                    signal = "SELL"
+
+            elif position == "SUPPORT_BROKEN":
+                if confirmed_breakout:
+                    signal = "SELL"
+                else:
+                    protection_reason = (
+                        "SELL blocked: support breakdown "
+                        "is not confirmed."
+                    )
+
+            elif position == "RESISTANCE_BROKEN":
+                protection_reason = (
+                    "SELL blocked: resistance has been broken."
+                )
+
+            elif position == "AT_RESISTANCE":
+                signal = "SELL"
+
+            else:
+                signal = "SELL"
+
+        # ==================================
+        # 9. FINAL EXPLANATION
+        # ==================================
+
+        reason = str(
+            result.get("reason", "Analysis completed.")
+        )
+
+        if protection_reason:
+            reason = protection_reason
+
+        elif signal == "WAIT":
+            reason = (
+                "Insufficient directional evidence or "
+                "conflicting market conditions. "
+                f"BUY: {buy_percentage}% | "
+                f"SELL: {sell_percentage}%."
+            )
+
+        observations = str(
+            result.get("observations", "")
+        )
 
         return {
             "signal": signal,
-            "confidence": confidence,
-            "bullish_score": bullish_score,
-            "bearish_score": bearish_score,
-            "reason": str(
-                result.get("reason", "No explanation provided")
+            "confidence": round(
+                max(buy_percentage, sell_percentage), 1
             ),
-            "observations": str(
-                result.get("observations", "")
-            )
+            "bullish_score": buy_percentage,
+            "bearish_score": sell_percentage,
+            "buy_percentage": buy_percentage,
+            "sell_percentage": sell_percentage,
+            "visible_weight": visible_weight,
+            "buy_count": buy_count,
+            "sell_count": sell_count,
+            "market_position": position,
+            "factor_votes": factor_votes,
+            "reason": reason,
+            "observations": observations
         }
 
     except Exception as e:
+
         return {
             "signal": "WAIT",
             "confidence": 0,
             "bullish_score": 0,
             "bearish_score": 0,
+            "buy_percentage": 0,
+            "sell_percentage": 0,
+            "visible_weight": 0,
+            "buy_count": 0,
+            "sell_count": 0,
+            "market_position": "UNKNOWN",
+            "factor_votes": [],
             "reason": "Gemini analysis failed.",
             "observations": str(e)
         }
+
 
 
 
