@@ -1996,31 +1996,31 @@ def show_signals_page() -> None:
         tz_short = now_user_tz.tzname() or tz_name
 
         
-results_by_mode = {}
-evals_by_mode = {}
-gemini_result = {}
 
-with st.spinner(f"Inachambua {selected_clean_pair} kwa Technical Analysis na Gemini AI..."):
+        results_by_mode = {}
+        evals_by_mode = {}
+        gemini_result = {}
 
-    # 1. Technical analysis: modes zote tatu
-    for m in ALL_MODES:
-        res = get_signal(yahoo_ticker, interval=interval, mode=m)
-        results_by_mode[m] = res
+        with st.spinner(f"Inachambua {selected_clean_pair} kwa Technical Analysis na Gemini AI..."):
 
-        evals_by_mode[m] = evaluate_mode(
-            res,
-            min_conf=MIN_CONFIDENCE,
-            mode=m,
-            sr_info=sr_info
-        )
+            # 1. Technical analysis: modes zote tatu
+            for m in ALL_MODES:
+                res = get_signal(yahoo_ticker, interval=interval, mode=m)
+                results_by_mode[m] = res
 
-    # 2. Gemini independent + technical analysis
-    gemini_result = analyze_forex_with_gemini(
-        yahoo_ticker,
-        interval,
-        results_by_mode
-    )
+                evals_by_mode[m] = evaluate_mode(
+                    res,
+                    min_conf=MIN_CONFIDENCE,
+                    mode=m,
+                    sr_info=sr_info
+                )
 
+            # 2. Gemini analysis
+            gemini_result = analyze_forex_with_gemini(
+                yahoo_ticker,
+                interval,
+                results_by_mode
+            )
 
         st.subheader(f"📊 Matokeo ya {selected_clean_pair} ({interval})")
         st.caption(
@@ -2030,59 +2030,59 @@ with st.spinner(f"Inachambua {selected_clean_pair} kwa Technical Analysis na Gem
         )
 
         bal_eval = evals_by_mode["BALANCED"]
-        
-# 3. Compare Technical Analysis with Gemini
-technical_decision = (
-    bal_eval["decision"]
-    if bal_eval["qualified"]
-    else "WAIT"
-)
 
-gemini_decision = gemini_result.get("decision", "WAIT")
+        # 3. Compare Technical Analysis with Gemini
+        technical_decision = (
+            bal_eval["decision"]
+            if bal_eval["qualified"]
+            else "WAIT"
+        )
 
-if technical_decision == gemini_decision and technical_decision in ["BUY", "SELL"]:
-    final_decision = technical_decision
-else:
-    final_decision = "WAIT"
+        gemini_decision = gemini_result.get("decision", "WAIT")
 
-st.divider()
-st.subheader("🤖 KIMM TRADER - FINAL CONFIRMATION")
+        if technical_decision == gemini_decision and technical_decision in ["BUY", "SELL"]:
+            final_decision = technical_decision
+        else:
+            final_decision = "WAIT"
 
-if final_decision == "BUY":
-    st.success("🟢 FINAL SIGNAL: BUY")
-elif final_decision == "SELL":
-    st.error("🔴 FINAL SIGNAL: SELL")
-else:
-    st.warning("🟡 FINAL SIGNAL: WAIT")
+        st.divider()
+        st.subheader("🤖 KIMM TRADER - FINAL CONFIRMATION")
 
-col1, col2 = st.columns(2)
+        if final_decision == "BUY":
+            st.success("🟢 FINAL SIGNAL: BUY")
+        elif final_decision == "SELL":
+            st.error("🔴 FINAL SIGNAL: SELL")
+        else:
+            st.warning("🟡 FINAL SIGNAL: WAIT")
 
-with col1:
-    st.metric(
-        "Technical Analysis",
-        technical_decision,
-        f"BALANCED: {bal_eval['percent']:.1f}%"
-    )
+        col1, col2 = st.columns(2)
 
-with col2:
-    st.metric(
-        "Gemini AI",
-        gemini_decision,
-        f"Confidence: {gemini_result.get('confidence', 0)}"
-    )
+        with col1:
+            st.metric(
+                "Technical Analysis",
+                technical_decision,
+                f"BALANCED: {bal_eval['percent']:.1f}%"
+            )
 
-st.write("**Gemini Market Structure:**")
-st.write(gemini_result.get("market_structure", "Haipatikani."))
+        with col2:
+            st.metric(
+                "Gemini AI",
+                gemini_decision,
+                f"Confidence: {gemini_result.get('confidence', 0)}"
+            )
 
-st.write("**Gemini Price Action:**")
-st.write(gemini_result.get("price_action", "Haipatikani."))
+        st.write("**Gemini Market Structure:**")
+        st.write(gemini_result.get("market_structure", "Haipatikani."))
 
-st.info(
-    gemini_result.get(
-        "reason",
-        "Hakuna maelezo ya ziada yaliyopatikana."
-    )
-)
+        st.write("**Gemini Price Action:**")
+        st.write(gemini_result.get("price_action", "Haipatikani."))
+
+        st.info(
+            gemini_result.get(
+                "reason",
+                "Hakuna maelezo ya ziada yaliyopatikana."
+            )
+        )
 
         if bal_eval["qualified"] and bal_eval["decision"] == "BUY":
             st.success(
@@ -2111,6 +2111,7 @@ st.info(
                 tz_short,
                 sr_info=sr_info,
             )
+
 
 
 def show_main_app() -> None:
