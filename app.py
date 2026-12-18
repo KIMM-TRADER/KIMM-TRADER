@@ -19,6 +19,7 @@ import streamlit as st
 import yfinance as yf
 from PIL import Image, ImageDraw
 import numpy as np
+from indicators import get_data
 
 try:
     from signals import get_signal
@@ -563,6 +564,146 @@ Never invent evidence.
             "reason": "Gemini analysis failed.",
             "observations": str(e)
         }
+
+def analyze_forex_with_gemini(pair, interval, technical_results):
+    """
+    Gemini Forex analysis:
+    - Inachambua OHLC candles.
+    - Inalinganisha indicators za BALANCED, TREND na BREAKOUT.
+    - Inatoa BUY, SELL au WAIT.
+    """
+
+    try:
+        api_key = st.secrets["GEMINI_API_KEY"]
+        client = genai.Client(api_key=api_key)
+
+        period = "1d" if interval == "1m" else "5d"
+
+        candles = get_data(
+            pair,
+            interval=interval,
+            period=period
+        )
+
+        if candles.empty or len(candles) < 60:
+            return {
+                "decision": "WAIT",
+                "reason": "Data ya Forex haitoshi kufanya uchambuzi.",
+                "confidence": 0
+            }
+
+        # Candles 30 za hivi karibuni
+        recent = candles.tail(30)
+
+        candle_data = []
+
+        for timestamp, row in recent.iterrows():
+            candle_data.append({
+                "time": str(timestamp),
+                "open": round(float(row["Open"]), 6),
+                "high": round(float(row["High"]), 6),
+                "low": round(float(row["Low"]), 6),
+                "close": round(float(row["Close"]), 6),
+                "volume": float(row["Volume"])
+                if "Volume" in row and pd.notna(row["Volume"])
+                else 0
+            })
+
+        # Matokeo ya technical engine
+        technical_data = {}
+
+        for mode, result in technical_results.items():
+            technical_data[mode] = {
+                "direction": result.get("direction"),
+                "percent": result.get("percent"),
+                "regime": result.get("regime"),
+                "price": result.get("price"),
+                "stop_loss": result.get("stop_loss"),
+                "take_profit": result.get("take_profit"),
+                "reason": result.get("reason"),
+                "votes": result.get("votes"),
+                "rsi": result.get("rsi"),
+                "adx": result.get("adx")
+            }
+
+        market_payload = {
+            "pair": pair,
+            "timeframe": interval,
+            "candles": candle_data,
+            "technical_analysis": technical_data
+        }
+
+        prompt = f"""
+You are a professional Forex market analysis assistant.
+
+Analyze the supplied Forex market data carefully.
+
+PAIR: {pair}
+TIMEFRAME: {interval}
+
+MARKET DATA:
+{json.dumps(market_payload, default=str)}
+
+YOUR TASK:
+
+1. Independently analyze the OHLC candles.
+2. Identify market structure and trend direction.
+3. Examine momentum and possible reversals.
+4. Identify price action and possible breakout or rejection.
+5. Compare your analysis with the supplied technical indicators.
+6. Check whether the technical modes agree with your analysis.
+7. Do not invent support, resistance or price levels.
+8. Do not force a BUY or SELL when evidence is unclear.
+
+FINAL DECISION:
+- BUY only when bullish evidence is convincing.
+- SELL only when bearish evidence is convincing.
+- WAIT when the market is unclear or analysis conflicts.
+
+Return ONLY valid JSON in this format:
+
+{{
+    "decision": "BUY, SELL or WAIT",
+    "confidence": 0,
+    "agreement": "AGREE or DISAGREE",
+    "market_structure": "Short explanation",
+    "momentum": "Short explanation",
+    "price_action": "Short explanation",
+    "reason": "Final explanation",
+    "risk_note": "Important market risk"
+}}
+
+Confidence is an analysis-strength score, NOT a probability of winning.
+"""
+
+        response = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.2
+            )
+        )
+
+        result = json.loads(response.text)
+
+        decision = str(result.get("decision", "WAIT")).upper()
+
+        if decision not in ["BUY", "SELL", "WAIT"]:
+            decision = "WAIT"
+
+        result["decision"] = decision
+
+        return result
+
+    except Exception as e:
+        return {
+            "decision": "WAIT",
+            "confidence": 0,
+            "agreement": "ERROR",
+            "reason": f"Gemini Forex analysis error: {str(e)}"
+        }
+        
 
 
 
@@ -1854,14 +1995,32 @@ def show_signals_page() -> None:
         entry_time_str = entry_user_tz.strftime("%H:%M")
         tz_short = now_user_tz.tzname() or tz_name
 
-        results_by_mode = {}
-        evals_by_mode = {}
+        
+results_by_mode = {}
+evals_by_mode = {}
+gemini_result = {}
 
-        with st.spinner(f"Inachambua {selected_clean_pair} kwa kila mode..."):
-            for m in ALL_MODES:
-                res = get_signal(yahoo_ticker, interval=interval, mode=m)
-                results_by_mode[m] = res
-                evals_by_mode[m] = evaluate_mode(res, min_conf=MIN_CONFIDENCE, mode=m, sr_info=sr_info)
+with st.spinner(f"Inachambua {selected_clean_pair} kwa Technical Analysis na Gemini AI..."):
+
+    # 1. Technical analysis: modes zote tatu
+    for m in ALL_MODES:
+        res = get_signal(yahoo_ticker, interval=interval, mode=m)
+        results_by_mode[m] = res
+
+        evals_by_mode[m] = evaluate_mode(
+            res,
+            min_conf=MIN_CONFIDENCE,
+            mode=m,
+            sr_info=sr_info
+        )
+
+    # 2. Gemini independent + technical analysis
+    gemini_result = analyze_forex_with_gemini(
+        yahoo_ticker,
+        interval,
+        results_by_mode
+    )
+
 
         st.subheader(f"📊 Matokeo ya {selected_clean_pair} ({interval})")
         st.caption(
@@ -1871,6 +2030,60 @@ def show_signals_page() -> None:
         )
 
         bal_eval = evals_by_mode["BALANCED"]
+        
+# 3. Compare Technical Analysis with Gemini
+technical_decision = (
+    bal_eval["decision"]
+    if bal_eval["qualified"]
+    else "WAIT"
+)
+
+gemini_decision = gemini_result.get("decision", "WAIT")
+
+if technical_decision == gemini_decision and technical_decision in ["BUY", "SELL"]:
+    final_decision = technical_decision
+else:
+    final_decision = "WAIT"
+
+st.divider()
+st.subheader("🤖 KIMM TRADER - FINAL CONFIRMATION")
+
+if final_decision == "BUY":
+    st.success("🟢 FINAL SIGNAL: BUY")
+elif final_decision == "SELL":
+    st.error("🔴 FINAL SIGNAL: SELL")
+else:
+    st.warning("🟡 FINAL SIGNAL: WAIT")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.metric(
+        "Technical Analysis",
+        technical_decision,
+        f"BALANCED: {bal_eval['percent']:.1f}%"
+    )
+
+with col2:
+    st.metric(
+        "Gemini AI",
+        gemini_decision,
+        f"Confidence: {gemini_result.get('confidence', 0)}"
+    )
+
+st.write("**Gemini Market Structure:**")
+st.write(gemini_result.get("market_structure", "Haipatikani."))
+
+st.write("**Gemini Price Action:**")
+st.write(gemini_result.get("price_action", "Haipatikani."))
+
+st.info(
+    gemini_result.get(
+        "reason",
+        "Hakuna maelezo ya ziada yaliyopatikana."
+    )
+)
+
         if bal_eval["qualified"] and bal_eval["decision"] == "BUY":
             st.success(
                 f"🟢 **BALANCED (Rejea Kuu): BUY** — Nguvu **{bal_eval['percent']:.1f}%** • "
