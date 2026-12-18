@@ -776,9 +776,11 @@ st.markdown(
             padding-top: 1.2rem;
             padding-bottom: 2.5rem;
         }
+
         [data-testid="stCameraInput"] {
             width: 100% !important;
         }
+
         [data-testid="stCameraInput"] > div,
         [data-testid="stCameraInput"] video,
         [data-testid="stCameraInput"] canvas,
@@ -791,6 +793,8 @@ st.markdown(
         }
     </style>
     """,
+    unsafe_allow_html=True,
+)
     unsafe_allow_html=True,
 )
 
