@@ -20,6 +20,7 @@ import yfinance as yf
 from PIL import Image, ImageDraw
 import numpy as np
 from indicators import get_data
+import streamlit.components.v1 as components
 
 try:
     from signals import get_signal
@@ -762,9 +763,26 @@ RETURN ONLY VALID JSON:
 
 
 st.set_page_config(
-    page_title="Kimm Trader",
-    page_icon="📈",
+    page_title="KimmTrader",
+    page_icon="static/icon-192.png",
     layout="wide",
+)
+
+st.markdown(
+    """
+    <link rel="manifest" href="/app/static/manifest.json">
+    <meta name="theme-color" content="#050505">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="KimmTrader">
+    """,
+    unsafe_allow_html=True
+)
+st.markdown(
+    """
+    <link rel="apple-touch-icon" href="/app/static/icon-192.png">
+    <link rel="icon" type="image/png" href="/app/static/icon-192.png">
+    """,
+    unsafe_allow_html=True
 )
 
 st.markdown(
@@ -2208,3 +2226,4 @@ if st.session_state.get("logged_in_user"):
     show_main_app()
 else:
     show_auth_screen()
+    
