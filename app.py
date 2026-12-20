@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw
 import numpy as np
 from indicators import get_data
 import streamlit.components.v1 as components
+import textwrap
 
 try:
     from signals import get_signal
@@ -785,33 +786,103 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-st.markdown(
-    """
-    <style>
+
+st.markdown("""
+<style>
+:root {
+    --bg: #080E1C;
+    --panel: #101D32;
+    --panel2: #14294B;
+    --blue: #168BFF;
+    --text: #F1F5F9;
+    --muted: #94A3B8;
+    --green: #25C995;
+    --red: #F87171;
+}
+
+.stApp {
+    background: var(--bg);
+    color: var(--text);
+}
+
+[data-testid="stHeader"] {
+    background: transparent;
+}
+
+.block-container {
+    max-width: 1450px;
+    padding-top: 1.5rem;
+    padding-bottom: 3rem;
+}
+
+[data-testid="stSidebar"] {
+    background: #0B1527;
+    border-right: 1px solid #203653;
+}
+
+[data-testid="stSidebar"] * {
+    color: var(--text);
+}
+
+.stButton > button {
+    background: var(--blue);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    min-height: 44px;
+    font-weight: 700;
+    transition: 0.2s ease;
+}
+
+.stButton > button:hover {
+    background: #0875DB;
+    border: none;
+    color: white;
+}
+
+div[data-testid="stMetric"] {
+    background: var(--panel);
+    border: 1px solid #203653;
+    padding: 18px;
+    border-radius: 14px;
+}
+
+.stTextInput input,
+.stSelectbox div[data-baseweb="select"] {
+    background: var(--panel);
+    border-radius: 9px;
+}
+
+div[data-testid="stTabs"] button {
+    font-weight: 600;
+}
+
+hr {
+    border-color: #203653;
+}
+
+[data-testid="stCameraInput"] {
+    width: 100% !important;
+}
+
+[data-testid="stCameraInput"] video,
+[data-testid="stCameraInput"] canvas,
+[data-testid="stCameraInput"] img {
+    width: 100% !important;
+    min-height: 300px !important;
+    max-height: 650px !important;
+    object-fit: cover !important;
+    border-radius: 14px !important;
+}
+
+@media (max-width: 768px) {
     .block-container {
-        max-width: 1280px;
-        padding-top: 1.2rem;
-        padding-bottom: 2.5rem;
+        padding: 1rem 0.8rem 2rem;
     }
+}
+</style>
+""", unsafe_allow_html=True)
 
-    [data-testid="stCameraInput"] {
-        width: 100% !important;
-    }
-
-    [data-testid="stCameraInput"] > div,
-    [data-testid="stCameraInput"] video,
-    [data-testid="stCameraInput"] canvas,
-    [data-testid="stCameraInput"] img {
-        width: 100% !important;
-        min-height: 520px !important;
-        max-height: 750px !important;
-        object-fit: cover !important;
-        border-radius: 14px !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
 
 if "logged_in_user" not in st.session_state:
     st.session_state["logged_in_user"] = None
@@ -1566,86 +1637,544 @@ def _compute_otc_window_eat(timeframe: str) -> tuple[datetime, datetime]:
     return entry_dt, expiry_dt
 
 
+
+
 def show_auth_screen() -> None:
-    st.markdown(LOGO_HTML, unsafe_allow_html=True)
-    st.caption("Jisajili kama wewe ni mgeni, au ingia kama tayari una akaunti")
+    st.markdown("""
+    <style>
+    .stApp {
+        background:
+            radial-gradient(ellipse at 80% 20%, #063b78 0%, transparent 38%),
+            radial-gradient(ellipse at 10% 90%, #062b61 0%, transparent 40%),
+            linear-gradient(135deg, #010817, #03132d 55%, #010817);
+        color: #F5F9FF;
+    }
 
-    tab_login, tab_register, tab_recover = st.tabs([
-        "🔐 Login (Ingia)",
-        "📝 Register (Jisajili)",
-        "📧 Sahau Password",
-    ])
+    [data-testid="stHeader"] {
+        background: transparent;
+    }
 
-    with tab_login:
-        with st.form("login_form"):
-            identifier = st.text_input("Username au Email").strip().lower()
-            password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Ingia", type="primary", use_container_width=True)
+    .block-container {
+        max-width: 1550px;
+        padding-top: 1rem;
+        padding-bottom: 2rem;
+    }
 
-            if submitted:
-                if not identifier or not password:
-                    st.error("Tafadhali jaza username/email na password.")
-                else:
-                    user = verify_login(identifier, password)
-                    if user:
-                        st.session_state["logged_in_user"] = user["username"]
-                        st.session_state["active_page"] = "Home"
-                        st.success("Umeingia kwa mafanikio!")
-                        st.rerun()
-                    else:
-                        st.error("Taarifa ulizoingiza si sahihi. Kama huna akaunti, jisajili kwenye tab ya Register.")
+    .kimm-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 15px;
+        padding: 12px 20px 20px;
+        margin-bottom: 30px;
+        border-bottom: 1px solid #078BFF88;
+    }
 
-    with tab_register:
-        st.write("Tengeneza akaunti yako hapa chini:")
-        with st.form("register_form"):
-            full_name = st.text_input("Jina Kamili (Hiari)").strip()
-            new_username = st.text_input("Chagua Username").strip().lower()
-            email = st.text_input("Email Yako (itatumika kurejesha password)").strip().lower()
-            new_password = st.text_input("Tengeneza Password (angalau herufi 4)", type="password")
-            confirm_password = st.text_input("Thibitisha Password", type="password")
-            reg_submitted = st.form_submit_button("Jisajili", type="primary", use_container_width=True)
+    .kimm-brand {
+        font-size: 32px;
+        font-weight: 950;
+        letter-spacing: 1px;
+        color: white;
+        white-space: nowrap;
+    }
 
-            if reg_submitted:
-                if new_password != confirm_password:
-                    st.error("Password mbili hazifanani.")
-                else:
-                    ok, msg = create_user(new_username, full_name, email, new_password)
+    .kimm-brand span {
+        color: #00DDF5;
+    }
+
+    .kimm-tagline {
+        color: #E4EEFF;
+        font-size: 17px;
+        font-weight: 650;
+        text-align: center;
+    }
+
+    .kimm-tagline span {
+        color: #00E6A0;
+        padding: 0 9px;
+    }
+
+    .kimm-online {
+        color: #00E6A0;
+        font-weight: 900;
+        font-size: 16px;
+        white-space: nowrap;
+    }
+
+    .kimm-hero {
+        min-height: 680px;
+        padding: 38px 30px;
+        border: 1px solid #087BFF88;
+        border-radius: 25px;
+        background:
+            radial-gradient(circle at 75% 75%, #0759b955, transparent 42%),
+            linear-gradient(145deg, #061a3c, #010b20);
+        box-shadow: 0 0 35px #007bff22;
+        overflow: hidden;
+    }
+
+    .kimm-welcome {
+        font-size: clamp(34px, 4vw, 60px);
+        font-weight: 950;
+        line-height: 1.12;
+        color: #FFFFFF;
+        margin-top: 18px;
+        letter-spacing: -1px;
+    }
+
+    .kimm-welcome span {
+        display: block;
+        font-style: italic;
+        background: linear-gradient(90deg, #087BFF, #00E1F5);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+
+    .kimm-hero-sub {
+        color: #E3EEFF;
+        font-size: 24px;
+        font-style: italic;
+        font-weight: 650;
+        margin-top: 18px;
+    }
+
+    .kimm-feature {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        color: #F4F8FF;
+        font-size: 19px;
+        font-style: italic;
+        margin-top: 22px;
+    }
+
+    .kimm-feature-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 52px;
+        height: 52px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #087BFF, #00DDF2);
+        box-shadow: 0 0 18px #00BFFF88;
+        font-size: 25px;
+    }
+
+    .kimm-chart {
+        width: 100%;
+        max-width: 650px;
+        margin-top: 25px;
+        filter: drop-shadow(0 0 8px #008CFF77);
+    }
+
+    .kimm-slogan {
+        text-align: center;
+        border: 1px solid #00BFFF;
+        border-radius: 35px;
+        padding: 13px;
+        margin-top: 12px;
+        color: white;
+        font-size: 19px;
+        font-weight: 800;
+        font-style: italic;
+        box-shadow: 0 0 18px #008CFF55;
+    }
+
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        border: 1px solid #00AFFF !important;
+        border-radius: 25px !important;
+        background:
+            radial-gradient(circle at 50% 0%, #0755a955, transparent 40%),
+            linear-gradient(145deg, #061832f5, #020b20f5) !important;
+        box-shadow: 0 0 35px #087BFF44;
+        padding: 22px !important;
+    }
+
+    .kimm-lock {
+        text-align: center;
+        font-size: 65px;
+        line-height: 1.2;
+        filter: drop-shadow(0 0 12px #00BFFF);
+    }
+
+    .kimm-auth-heading {
+        text-align: center;
+        font-size: 39px;
+        font-weight: 950;
+        font-style: italic;
+        color: white;
+        margin: 5px 0 5px;
+    }
+
+    .kimm-auth-sub {
+        text-align: center;
+        font-size: 17px;
+        color: #D3E4FF;
+        margin-bottom: 25px;
+    }
+
+    .stTabs [data-baseweb="tab-list"] {
+        display: flex;
+        gap: 5px;
+        border-bottom: 1px solid #168BFF66;
+    }
+
+    .stTabs [data-baseweb="tab"] {
+        flex: 1;
+        justify-content: center;
+        background: #071B3D;
+        border: 1px solid #24466D;
+        border-radius: 12px 12px 0 0;
+        padding: 15px 5px;
+        color: #FFFFFF;
+        font-size: 15px;
+        font-weight: 850;
+    }
+
+    .stTabs [data-baseweb="tab"] p {
+        font-size: 15px !important;
+        font-weight: 850 !important;
+    }
+
+    .stTabs [aria-selected="true"] {
+        background: linear-gradient(110deg, #086BFF, #00CBEA) !important;
+        color: white !important;
+        border-color: #00D9F5 !important;
+    }
+
+    .stTabs [data-baseweb="tab-panel"] {
+        padding-top: 22px;
+    }
+
+    .stTabs [data-baseweb="tab-panel"] h2,
+    .stTabs [data-baseweb="tab-panel"] h3 {
+        color: white !important;
+        font-size: 25px !important;
+        font-weight: 900 !important;
+        text-align: center;
+    }
+
+    .stTabs [data-baseweb="tab-panel"] p,
+    .stTabs [data-baseweb="tab-panel"] label {
+        color: #D7E6FF !important;
+        font-size: 15px !important;
+    }
+
+    .stTabs [data-baseweb="tab-panel"] input {
+        background: #06162E !important;
+        color: white !important;
+        border: 1px solid #41658F !important;
+        border-radius: 12px !important;
+        min-height: 49px;
+        font-size: 16px !important;
+    }
+
+    .stTabs [data-baseweb="tab-panel"] input:focus {
+        border-color: #00CFF2 !important;
+        box-shadow: 0 0 0 1px #00CFF2 !important;
+    }
+
+    .stTabs [data-baseweb="tab-panel"] button {
+        border-radius: 12px !important;
+        min-height: 52px;
+        font-size: 16px !important;
+        font-weight: 900 !important;
+    }
+
+    .stFormSubmitButton button {
+        background: linear-gradient(100deg, #086BFF, #00CDEB) !important;
+        color: white !important;
+        border: none !important;
+        box-shadow: 0 0 15px #008CFF44;
+    }
+
+    .stFormSubmitButton button:hover {
+        box-shadow: 0 0 25px #008CFF99;
+    }
+
+    @media (max-width: 900px) {
+        .kimm-topbar {
+            flex-direction: column;
+            text-align: center;
+        }
+
+        .kimm-brand {
+            font-size: 27px;
+        }
+
+        .kimm-tagline {
+            font-size: 14px;
+        }
+
+        .kimm-hero {
+            min-height: auto;
+            padding: 28px 20px;
+        }
+
+        .kimm-welcome {
+            font-size: 38px;
+        }
+
+        .kimm-hero-sub {
+            font-size: 19px;
+        }
+
+        .kimm-feature {
+            font-size: 16px;
+        }
+
+        .kimm-auth-heading {
+            font-size: 30px;
+        }
+    }
+
+    @media (max-width: 500px) {
+        .stTabs [data-baseweb="tab"] {
+            padding: 10px 2px;
+            font-size: 11px;
+        }
+
+        .stTabs [data-baseweb="tab"] p {
+            font-size: 11px !important;
+        }
+
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            padding: 12px !important;
+        }
+    }
+    </style>
+
+    <div class="kimm-topbar">
+        <div class="kimm-brand">📈 KIMM <span>TRADER</span></div>
+        <div class="kimm-tagline">
+            Trade Smart <span>●</span> Analyze Better <span>●</span> Win More
+        </div>
+        <div class="kimm-online">● ONLINE</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    left, right = st.columns([1.0, 1.12], gap="large")
+
+    with left:
+        st.markdown("""<div class="kimm-hero">
+<div class="kimm-welcome">
+WELCOME TO
+<span>KIMM TRADER</span>
+</div>
+<div class="kimm-hero-sub">
+Your Smart Trading Partner
+</div>
+<div class="kimm-feature">
+<span class="kimm-feature-icon">⚡</span>
+Real-Time Market Analysis
+</div>
+<div class="kimm-feature">
+<span class="kimm-feature-icon">📊</span>
+Advanced Trading Signals
+</div>
+<div class="kimm-feature">
+<span class="kimm-feature-icon">🛡</span>
+Secure & Reliable Platform
+</div>
+<svg class="kimm-chart" viewBox="0 0 650 300" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="kimmChartGradient" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0%" stop-color="#00E5FF"/>
+<stop offset="100%" stop-color="#087BFF"/>
+</linearGradient>
+</defs>
+<g opacity=".22" stroke="#168BFF">
+<path d="M0 50 H650 M0 100 H650 M0 150 H650 M0 200 H650 M0 250 H650"/>
+</g>
+<g stroke="url(#kimmChartGradient)" stroke-width="5">
+<path d="M35 245 V210 M65 260 V195 M95 225 V165 M125 210 V150 M155 235 V175 M185 195 V130 M215 205 V145 M245 175 V110 M275 195 V135 M305 155 V90 M335 170 V105 M365 140 V75 M395 155 V95 M425 115 V55 M455 130 V70 M485 100 V40 M515 115 V55 M545 80 V25"/>
+</g>
+<path d="M10 255 L65 230 L115 215 L165 220 L215 180 L265 190 L315 145 L365 155 L415 105 L465 115 L515 65 L570 75 L625 15" fill="none" stroke="#00DDF5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M590 18 L625 15 L617 50" fill="none" stroke="#00DDF5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+<div class="kimm-slogan">
+🏆 Trade Smarter. Achieve More.
+</div>
+</div>""", unsafe_allow_html=True)
+
+    with right:
+        with st.container(border=True):
+            st.markdown("""
+            <div class="kimm-lock">🔐</div>
+            <div class="kimm-auth-heading">Karibu Tena!</div>
+            <div class="kimm-auth-sub">
+                Ingia kwenye akaunti yako ya KIMM TRADER
+            </div>
+            """, unsafe_allow_html=True)
+
+            tab_login, tab_register, tab_recover = st.tabs([
+                "🔐 Login",
+                "👤 Register",
+                "✉ Sahau Password",
+            ])
+
+            with tab_login:
+                with st.form("login_form"):
+                    identifier = st.text_input(
+                        "Username au Email"
+                    ).strip().lower()
+
+                    password = st.text_input(
+                        "Password",
+                        type="password"
+                    )
+
+                    submitted = st.form_submit_button(
+                        "INGIA KWENYE AKAUNTI",
+                        type="primary",
+                        use_container_width=True
+                    )
+
+                    if submitted:
+                        if not identifier or not password:
+                            st.error(
+                                "Tafadhali jaza username/email na password."
+                            )
+                        else:
+                            user = verify_login(identifier, password)
+
+                            if user:
+                                st.session_state["logged_in_user"] = user["username"]
+                                st.session_state["active_page"] = "Home"
+                                st.success("Umeingia kwa mafanikio!")
+                                st.rerun()
+                            else:
+                                st.error(
+                                    "Taarifa ulizoingiza si sahihi. "
+                                    "Kama huna akaunti, jisajili kwenye tab ya Register."
+                                )
+
+            with tab_register:
+                st.markdown("### Tengeneza Akaunti Yako")
+                st.caption(
+                    "Jaza taarifa zako kujiunga na KIMM TRADER."
+                )
+
+                with st.form("register_form"):
+                    full_name = st.text_input(
+                        "Jina Kamili (Hiari)"
+                    ).strip()
+
+                    new_username = st.text_input(
+                        "Chagua Username"
+                    ).strip().lower()
+
+                    email = st.text_input(
+                        "Email Yako (itatumika kurejesha password)"
+                    ).strip().lower()
+
+                    new_password = st.text_input(
+                        "Tengeneza Password (angalau herufi 4)",
+                        type="password"
+                    )
+
+                    confirm_password = st.text_input(
+                        "Thibitisha Password",
+                        type="password"
+                    )
+
+                    reg_submitted = st.form_submit_button(
+                        "TENGENEZA AKAUNTI",
+                        type="primary",
+                        use_container_width=True
+                    )
+
+                    if reg_submitted:
+                        if new_password != confirm_password:
+                            st.error("Password mbili hazifanani.")
+                        else:
+                            ok, msg = create_user(
+                                new_username,
+                                full_name,
+                                email,
+                                new_password
+                            )
+
+                            if ok:
+                                st.session_state["logged_in_user"] = new_username
+                                st.session_state["active_page"] = "Home"
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+
+            with tab_recover:
+                st.markdown("### Rejesha Password")
+                st.caption(
+                    "Tumia email yako kurejesha akaunti."
+                )
+
+                st.write(
+                    "**Hatua ya 1:** Weka email uliyojisajilia nayo ili utumiwe OTP."
+                )
+
+                rec_email = st.text_input(
+                    "Email yako",
+                    key="recover_email_input"
+                ).strip().lower()
+
+                if st.button(
+                    "📨 TUMA MSIMBO (OTP) KWENYE EMAIL",
+                    use_container_width=True
+                ):
+                    ok, msg = request_password_otp(rec_email)
+
                     if ok:
-                        st.session_state["logged_in_user"] = new_username
-                        st.session_state["active_page"] = "Home"
                         st.success(msg)
-                        st.rerun()
                     else:
                         st.error(msg)
 
-    with tab_recover:
-        st.write("**Hatua ya 1:** Weka email uliyojisajilia nayo ili utumiwe msimbo (OTP).")
-        rec_email = st.text_input("Email yako", key="recover_email_input").strip().lower()
+                st.divider()
 
-        if st.button("📨 Tuma Msimbo (OTP) Kwenye Email", use_container_width=True):
-            ok, msg = request_password_otp(rec_email)
-            if ok:
-                st.success(msg)
-            else:
-                st.error(msg)
+                st.write(
+                    "**Hatua ya 2:** Ingiza OTP na password mpya."
+                )
 
-        st.divider()
-        st.write("**Hatua ya 2:** Ingiza msimbo uliopokea kwenye email na password mpya.")
-        with st.form("recover_form"):
-            otp_input = st.text_input("Msimbo (OTP wa tarakimu 6)").strip()
-            rec_new_pass = st.text_input("Password Mpya (angalau herufi 4)", type="password")
-            rec_confirm_pass = st.text_input("Thibitisha Password Mpya", type="password")
-            rec_submitted = st.form_submit_button("Badili Password", type="primary", use_container_width=True)
+                with st.form("recover_form"):
+                    otp_input = st.text_input(
+                        "Msimbo (OTP wa tarakimu 6)"
+                    ).strip()
 
-            if rec_submitted:
-                if rec_new_pass != rec_confirm_pass:
-                    st.error("Password mpya mbili hazifanani.")
-                else:
-                    ok, msg = reset_password_with_otp(rec_email, otp_input, rec_new_pass)
-                    if ok:
-                        st.success(msg)
-                    else:
-                        st.error(msg)
+                    rec_new_pass = st.text_input(
+                        "Password Mpya (angalau herufi 4)",
+                        type="password"
+                    )
+
+                    rec_confirm_pass = st.text_input(
+                        "Thibitisha Password Mpya",
+                        type="password"
+                    )
+
+                    rec_submitted = st.form_submit_button(
+                        "BADILI PASSWORD",
+                        type="primary",
+                        use_container_width=True
+                    )
+
+                    if rec_submitted:
+                        if rec_new_pass != rec_confirm_pass:
+                            st.error(
+                                "Password mpya mbili hazifanani."
+                            )
+                        else:
+                            ok, msg = reset_password_with_otp(
+                                rec_email,
+                                otp_input,
+                                rec_new_pass
+                            )
+
+                            if ok:
+                                st.success(msg)
+                            else:
+                                st.error(msg)
+
+
 
 
 def render_mode_card(
@@ -1708,26 +2237,299 @@ def render_mode_card(
                 )
 
 
+
+
+
 def show_home_page(display_name: str) -> None:
-    st.subheader("🏠 Home — Karibu Kimm Trader")
-    st.write(f"Habari **{display_name}**, karibu kwenye dashibodi yako ya uchambuzi wa masoko.")
+    st.markdown("""
+    <style>
+    .kimm-dashboard {
+        color: #F1F5F9;
+    }
+    .kimm-hero {
+        position: relative;
+        overflow: hidden;
+        background: linear-gradient(115deg,#102D52 0%,#0A1B32 58%,#071426 100%);
+        border: 1px solid #245181;
+        border-radius: 20px;
+        padding: 30px;
+        margin-bottom: 22px;
+        box-shadow: 0 12px 35px rgba(0,0,0,.22);
+    }
+    .kimm-hero:after {
+        content: "";
+        position: absolute;
+        width: 220px;
+        height: 220px;
+        right: -65px;
+        top: -100px;
+        border-radius: 50%;
+        background: rgba(22,139,255,.13);
+    }
+    .kimm-kicker {
+        color: #60A5FA;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 2px;
+    }
+    .kimm-hero h1 {
+        color: #FFFFFF;
+        font-size: 32px;
+        font-weight: 850;
+        margin: 12px 0 7px;
+    }
+    .kimm-hero p {
+        color: #A9BED8;
+        font-size: 14px;
+        margin: 0;
+    }
+    .kimm-status {
+        display: inline-block;
+        margin-top: 19px;
+        padding: 7px 12px;
+        border-radius: 30px;
+        background: rgba(37,201,149,.12);
+        border: 1px solid rgba(37,201,149,.35);
+        color: #25C995;
+        font-size: 11px;
+        font-weight: 800;
+    }
+    .kimm-heading {
+        color: #F8FAFC;
+        font-size: 18px;
+        font-weight: 800;
+        margin: 25px 0 13px;
+    }
+    .kimm-stat {
+        background: linear-gradient(145deg,#122844,#0B1729);
+        border: 1px solid #203D60;
+        border-radius: 15px;
+        padding: 19px;
+        min-height: 125px;
+    }
+    .kimm-stat-label {
+        color: #94A3B8;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 1px;
+    }
+    .kimm-stat-value {
+        color: #FFFFFF;
+        font-size: 29px;
+        font-weight: 850;
+        margin-top: 12px;
+    }
+    .kimm-stat-note {
+        color: #60A5FA;
+        font-size: 11px;
+        margin-top: 4px;
+    }
+    .kimm-panel {
+        background: linear-gradient(145deg,#10223A,#0A1729);
+        border: 1px solid #203D60;
+        border-radius: 16px;
+        padding: 20px;
+        min-height: 155px;
+    }
+    .kimm-panel-title {
+        color: #F8FAFC;
+        font-size: 16px;
+        font-weight: 800;
+        margin-bottom: 9px;
+    }
+    .kimm-panel-desc {
+        color: #94A3B8;
+        font-size: 12px;
+        line-height: 1.7;
+    }
+    .kimm-tag {
+        display: inline-block;
+        color: #60A5FA;
+        background: #102C4D;
+        border: 1px solid #245181;
+        border-radius: 6px;
+        padding: 5px 9px;
+        font-size: 10px;
+        font-weight: 800;
+        margin-top: 13px;
+    }
+    .kimm-mode {
+        background: #0D1B30;
+        border: 1px solid #203D60;
+        border-radius: 10px;
+        padding: 13px;
+        text-align: center;
+        color: #DCEBFA;
+        font-size: 12px;
+        font-weight: 800;
+    }
+    .kimm-marquee {
+        width: 100%;
+        overflow: hidden;
+        white-space: nowrap;
+        background: linear-gradient(90deg,#04152D,#082B50,#04152D);
+        border: 2px solid #087BFF;
+        border-radius: 15px;
+        padding: 18px 0;
+        margin-bottom: 25px;
+        box-shadow: 0 0 25px rgba(0,180,255,.3);
+    }
+    .kimm-marquee span {
+        display: inline-block;
+        padding-left: 100%;
+        font-size: clamp(38px, 5vw, 68px);
+        font-weight: 1000;
+        letter-spacing: 3px;
+        animation: kimm-scroll 13s linear infinite,
+                   kimm-colors 4s linear infinite;
+        text-shadow: 0 0 18px currentColor;
+    }
+    @keyframes kimm-scroll {
+        from { transform: translateX(0); }
+        to { transform: translateX(-100%); }
+    }
+    @keyframes kimm-colors {
+        0% { color: #087BFF; }
+        25% { color: #00E5FF; }
+        50% { color: #00E6A0; }
+        75% { color: #FFFFFF; }
+        100% { color: #087BFF; }
+    }
+    </style>
+    """, unsafe_allow_html=True)
 
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Pairs Zinazopatikana", len(PAIR_MAP))
-    m2.metric("Kiwango cha Mode", f"≥ {MIN_CONFIDENCE:.0f}%")
-    m3.metric("Modes Zilizounganishwa", len(ALL_MODES))
+    st.markdown(
+        textwrap.dedent("""
+        <div class="kimm-dashboard">
+          <div class="kimm-marquee">
+            <span>WELCOME TO KIMM TRADING APP ✦ WELCOME TO KIMM TRADING APP</span>
+          </div>
+          <div class="kimm-hero">
+            <div class="kimm-kicker">KIMM TRADER / PREMIUM TERMINAL</div>
+            <h1>Welcome Back</h1>
+            <p>Your intelligent workspace for Forex and OTC market analysis.</p>
+            <div class="kimm-status">TRADING WORKSPACE READY</div>
+          </div>
+        </div>
+        """),
+        unsafe_allow_html=True,
+    )
 
-    with st.container(border=True):
-        st.markdown("### 📌 Mwongozo wa Haraka")
+    st.markdown(f"### Welcome, {display_name}")
+    st.caption("Your trading overview and analysis workspace.")
+
+    st.markdown(
+        '<div class="kimm-heading">TRADING OVERVIEW</div>',
+        unsafe_allow_html=True,
+    )
+
+    stats = [
+        ("AVAILABLE PAIRS", str(len(PAIR_MAP)), "Supported market pairs"),
+        ("SIGNAL THRESHOLD", f"{MIN_CONFIDENCE:.0f}%", "Minimum confidence setting"),
+        ("STRATEGY MODES", str(len(ALL_MODES)), "Available analysis modes"),
+    ]
+
+    cols = st.columns(3)
+    for col, item in zip(cols, stats):
+        with col:
+            st.markdown(
+                f'<div class="kimm-stat">'
+                f'<div class="kimm-stat-label">{item[0]}</div>'
+                f'<div class="kimm-stat-value">{item[1]}</div>'
+                f'<div class="kimm-stat-note">{item[2]}</div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+    st.markdown(
+        '<div class="kimm-heading">QUICK ACCESS</div>',
+        unsafe_allow_html=True,
+    )
+
+    left, right = st.columns(2)
+
+    with left:
         st.markdown(
-            "- **Modes Zote 3 (`BALANCED`, `TREND`, `BREAKOUT`):** Zinachambuliwa kwa pamoja ukibonyeza kuangalia signal.\n"
-            f"- **Sheria ya Signal Kuu:** Hutoka tu endapo modes zote 3 zinafikisha angalau **{MIN_CONFIDENCE:.0f}%** na zina mwelekeo mmoja (`BUY` au `SELL`).\n"
-            "- **OTC Camera Scan:** Fremu kubwa ya kamera na uchambuzi wa papo hapo pindi picha inapopigwa (bila kuzuiliwa na countdown), kwa muda wa **EAT** na **Expiry ya dakika 5**."
+            '<div class="kimm-panel">'
+            '<div class="kimm-panel-title">FOREX & OTC SIGNALS</div>'
+            '<div class="kimm-panel-desc">'
+            'Scan supported markets, analyze chart conditions and '
+            'review BUY, SELL or WAIT opportunities.'
+            '</div>'
+            '<div class="kimm-tag">MARKET SCANNER</div>'
+            '</div>',
+            unsafe_allow_html=True,
         )
 
-    if st.button("🚀 Nenda Kwenye Signals", type="primary", use_container_width=True):
-        st.session_state["active_page"] = "Signals"
-        st.rerun()
+        if st.button(
+            "OPEN SIGNALS",
+            key="home_signals",
+            use_container_width=True,
+        ):
+            st.session_state["active_page"] = "Signals"
+            st.rerun()
+
+    with right:
+        st.markdown("""
+        <div class="kimm-panel">
+            <div class="kimm-panel-title">SMART ANALYSIS ENGINE</div>
+            <div class="kimm-panel-desc">
+                Technical rules and integrated AI analysis work together
+                to evaluate market opportunities.
+            </div>
+            <div class="kimm-tag">TECHNICAL + AI</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="kimm-heading">MARKET COVERAGE</div>',
+        unsafe_allow_html=True,
+    )
+
+    forex, otc = st.columns(2)
+
+    with forex:
+        st.markdown("""
+        <div class="kimm-panel">
+            <div class="kimm-panel-title">FOREX MARKET</div>
+            <div class="kimm-panel-desc">
+                Currency pairs, technical indicators, price action
+                and market trend analysis.
+            </div>
+            <div class="kimm-tag">CURRENCY MARKETS</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with otc:
+        st.markdown("""
+        <div class="kimm-panel">
+            <div class="kimm-panel-title">OTC MARKET</div>
+            <div class="kimm-panel-desc">
+                Pocket Option chart scanning and AI-assisted
+                chart analysis.
+            </div>
+            <div class="kimm-tag">OTC CHART SCANNER</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown(
+        '<div class="kimm-heading">ANALYSIS STRATEGIES</div>',
+        unsafe_allow_html=True,
+    )
+
+    mode_cols = st.columns(len(ALL_MODES))
+    for col, mode in zip(mode_cols, ALL_MODES):
+        with col:
+            st.markdown(
+                f'<div class="kimm-mode">{mode}</div>',
+                unsafe_allow_html=True,
+            )
+
+    st.markdown("---")
+    st.caption("KIMM TRADER  |  PREMIUM FOREX & OTC ANALYSIS")
+
+
+
 
 
 def extract_pair_currencies(pair_str: str) -> set[str]:
@@ -2187,38 +2989,192 @@ def show_signals_page() -> None:
 
 
 
+
+
 def show_main_app() -> None:
     current_user = st.session_state["logged_in_user"]
     user_record = get_user(current_user)
     display_name = user_record["full_name"] if user_record else current_user
 
-    top_left, top_right = st.columns([3, 1])
-    with top_left:
+    pages = [
+        "Home",
+        "Signals",
+        "Markets",
+        "AI Analysis",
+        "Technical Analysis",
+        "Signal History",
+        "Saved Signals",
+        "Favorites",
+        "Notifications",
+        "Settings",
+        "My Account",
+    ]
+
+    page_icons = {
+        "Home": "⌂",
+        "Signals": "📊",
+        "Markets": "🌍",
+        "AI Analysis": "🤖",
+        "Technical Analysis": "📈",
+        "Signal History": "🕘",
+        "Saved Signals": "💾",
+        "Favorites": "⭐",
+        "Notifications": "🔔",
+        "Settings": "⚙️",
+        "My Account": "👤",
+    }
+
+    if st.session_state.get("active_page") not in pages:
+        st.session_state["active_page"] = "Home"
+
+    st.markdown("""
+    <style>
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg,#071426,#050B16);
+        border-right: 1px solid #18365B;
+    }
+
+    [data-testid="stSidebar"] .stRadio label {
+        padding: 10px 12px;
+        border-radius: 9px;
+        transition: 0.2s;
+    }
+    /* KIMM TRADER HAMBURGER MENU */
+[data-testid="stSidebarCollapsedControl"] button {
+    background: #0B1D35 !important;
+    border: 1px solid #00CFFF !important;
+    border-radius: 10px !important;
+    color: #00E5FF !important;
+}
+
+[data-testid="stSidebarCollapsedControl"] button svg {
+    color: #00E5FF !important;
+    fill: #00E5FF !important;
+}
+
+[data-testid="stSidebarCollapsedControl"] button:hover {
+    background: #12365B !important;
+    box-shadow: 0 0 12px #00CFFF;
+}
+/* KIMM TRADER THREE-LINE MENU */
+[data-testid="stSidebarCollapsedControl"] button {
+    width: 48px !important;
+    height: 42px !important;
+    background: #0B1D35 !important;
+    border: 2px solid #00CFFF !important;
+    border-radius: 10px !important;
+    color: #00E5FF !important;
+}
+
+[data-testid="stSidebarCollapsedControl"] button svg {
+    display: none !important;
+}
+
+[data-testid="stSidebarCollapsedControl"] button::before {
+    content: "☰";
+    font-size: 29px;
+    font-weight: 900;
+    color: #00E5FF;
+    line-height: 1;
+}
+
+[data-testid="stSidebarCollapsedControl"] button:hover {
+    background: #12365B !important;
+    box-shadow: 0 0 15px #00CFFF;
+}
+
+    [data-testid="stSidebar"] .stRadio label:hover {
+        background: #14294B;
+    }
+
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] {
+        display: none;
+    }
+
+    .kimm-user-card {
+        background: #101D32;
+        border: 1px solid #203D60;
+        border-radius: 13px;
+        padding: 14px;
+        margin: 15px 0;
+    }
+
+    .kimm-page-header {
+        background: linear-gradient(110deg,#102747,#071426);
+        border: 1px solid #1D4B78;
+        border-radius: 15px;
+        padding: 20px;
+        margin-bottom: 22px;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+    with st.sidebar:
         st.markdown(LOGO_HTML, unsafe_allow_html=True)
-        st.caption(f"Akaunti: **{display_name}**")
-    with top_right:
-        st.write("")
-        if st.button("Toka (Logout)", use_container_width=True):
+
+        st.markdown(f"""
+        <div class="kimm-user-card">
+            <div style="color:#60A5FA;font-size:11px;font-weight:700;">
+                ACCOUNT PROFILE
+            </div>
+            <div style="color:white;font-size:17px;font-weight:700;margin-top:5px;">
+                👤 {display_name}
+            </div>
+            <div style="color:#25C995;font-size:11px;margin-top:5px;">
+                ● ACCOUNT ACTIVE
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        st.markdown(
+            "<p style='color:#60A5FA;font-size:11px;font-weight:800;'>"
+            "MAIN NAVIGATION</p>",
+            unsafe_allow_html=True
+        )
+
+        selected_page = st.radio(
+            "Navigation",
+            pages,
+            index=pages.index(st.session_state["active_page"]),
+            format_func=lambda page: f"{page_icons[page]}   {page}",
+            label_visibility="collapsed",
+            key="kimm_navigation",
+        )
+
+        st.session_state["active_page"] = selected_page
+
+        st.divider()
+
+        if st.button("🚪  LOG OUT", use_container_width=True):
             st.session_state["logged_in_user"] = None
             st.session_state["active_page"] = "Home"
             st.rerun()
 
-    menu_choice = st.radio(
-        "Menu",
-        ["Home", "Signals"],
-        index=0 if st.session_state["active_page"] == "Home" else 1,
-        horizontal=True,
-        label_visibility="collapsed",
-        format_func=lambda x: "🏠 Home" if x == "Home" else "📊 Signals",
+        st.caption("KIMM TRADER © 2026")
+        st.caption("SMART FOREX & OTC ANALYSIS")
+
+    st.markdown(
+        f"""<div class="kimm-page-header">
+<div style="color:#60A5FA;font-size:11px;font-weight:800;">KIMM TRADER / TRADING TERMINAL</div>
+<div style="color:white;font-size:27px;font-weight:800;margin-top:5px;">{page_icons[selected_page]} {selected_page}</div>
+<div style="color:#94A3B8;font-size:12px;margin-top:5px;">Welcome back, {display_name}</div>
+</div>""",
+        unsafe_allow_html=True,
     )
-    st.session_state["active_page"] = menu_choice
 
-    st.divider()
-
-    if st.session_state["active_page"] == "Home":
+    if selected_page == "Home":
         show_home_page(display_name)
-    else:
+    elif selected_page == "Signals":
         show_signals_page()
+    elif selected_page == "My Account":
+        st.subheader("My Account")
+        st.write(f"**Username:** {current_user}")
+        st.write(f"**Full name:** {display_name}")
+    else:
+        st.info(
+            f"{selected_page} itaunganishwa na mfumo wake "
+            "katika hatua inayofuata."
+        )
 
 
 init_db()
@@ -2226,4 +3182,3 @@ if st.session_state.get("logged_in_user"):
     show_main_app()
 else:
     show_auth_screen()
-    
