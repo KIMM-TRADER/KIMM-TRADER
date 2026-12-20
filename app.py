@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 import hashlib
+import base64
 import io
 import json
 from pathlib import Path
@@ -22,7 +23,10 @@ import numpy as np
 from indicators import get_data
 import streamlit.components.v1 as components
 import textwrap
-
+KIMM_CAMERA = components.declare_component(
+    "kimm_camera",
+    path=str(Path(__file__).parent / "components" / "camera")
+)
 try:
     from signals import get_signal
 except ImportError:
@@ -2711,8 +2715,59 @@ def render_news_alert_and_calendar(selected_clean_pair: str, user_tz: ZoneInfo) 
         st.markdown(table_html, unsafe_allow_html=True)
 
 
+
 def show_signals_page() -> None:
-    st.caption(f"Muda wa sasa (EAT): **{_eat_now().strftime('%H:%M:%S EAT')}**")
+
+    st.markdown("""
+    <style>
+    .kimm-signals-header {
+        background: linear-gradient(120deg, #071426, #102B4C, #073B58);
+        border: 1px solid #087FA5;
+        border-radius: 16px;
+        padding: 24px;
+        margin-bottom: 22px;
+        box-shadow: 0 5px 25px rgba(0,207,255,0.10);
+    }
+
+    .kimm-signals-title {
+        color: #FFFFFF;
+        font-size: 27px;
+        font-weight: 800;
+        letter-spacing: 1px;
+        margin: 0;
+    }
+
+    .kimm-signals-subtitle {
+        color: #8DB9D8;
+        font-size: 13px;
+        margin-top: 7px;
+    }
+
+    .kimm-signals-live {
+        color: #00E5A8;
+        font-size: 12px;
+        font-weight: 700;
+        margin-top: 15px;
+    }
+    </style>
+
+    <div class="kimm-signals-header">
+        <div class="kimm-signals-title">
+            KIMM TRADER
+        </div>
+        <div class="kimm-signals-subtitle">
+            PREMIUM MARKET SIGNALS & ANALYSIS
+        </div>
+        <div class="kimm-signals-live">
+            ● ANALYSIS CENTER
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.caption(
+        f"Muda wa sasa (EAT): **{_eat_now().strftime('%H:%M:%S EAT')}**"
+    )
+
 
     search_query = st.text_input(
         "🔍 Tafuta Pair (andika jina la pair mfano: USDJPY, EURUSD, GBP, XAUUSD)",
@@ -2785,13 +2840,35 @@ def show_signals_page() -> None:
                 key="otc_camera_mode",
             )
 
-        photo = st.camera_input("📷 Fremu ya Kamera — Piga picha ya chart", key="po_chart_camera")
+        if "kimm_camera_open" not in st.session_state:
+            st.session_state.kimm_camera_open = False
+
+        if st.button("📷 OPEN CAMERA", key="open_kimm_camera"):
+            st.session_state.kimm_camera_open = True
+
+        camera_data = None
+
+        if st.session_state.kimm_camera_open:
+            camera_data = KIMM_CAMERA(
+                key="kimm_camera_capture",
+                default=None,
+            )
+
+        if st.button("CLOSE CAMERA", key="close_kimm_camera"):
+            st.session_state.kimm_camera_open = False
+            st.rerun()
+
         uploaded_img = st.file_uploader(
             "Au chagua picha ya chart (PNG, JPG, JPEG)",
             type=["png", "jpg", "jpeg"],
             key="po_chart_upload",
         )
-        source_file = photo if photo is not None else uploaded_img 
+
+        source_file = (
+            io.BytesIO(base64.b64decode(camera_data.split(",", 1)[1]))
+            if camera_data
+            else uploaded_img
+        )
         
 
         if source_file is not None:

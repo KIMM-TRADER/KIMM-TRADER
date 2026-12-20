@@ -1,0 +1,273 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #020617;
+    color: white;
+    font-family: Arial, sans-serif;
+    overflow: hidden;
+}
+
+.camera-screen {
+    position: relative;
+    width: 100%;
+    height: 100dvh;
+    background: #020617;
+    overflow: hidden;
+}
+
+#video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #020617;
+}
+
+.top-bar {
+    position: absolute;
+    top: 15px;
+    left: 15px;
+    right: 15px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    z-index: 5;
+}
+
+.brand {
+    font-size: 17px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    color: #38bdf8;
+}
+
+.close-btn, .switch-btn {
+    border: 1px solid #334155;
+    background: #0f172a;
+    color: white;
+    padding: 11px 15px;
+    border-radius: 25px;
+    cursor: pointer;
+}
+
+.capture-area {
+    position: absolute;
+    bottom: 12%;
+    left: 0;
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 5;
+}
+
+.capture-btn {
+    width: 76px;
+    height: 76px;
+    border-radius: 50%;
+    background: white;
+    border: 7px solid #38bdf8;
+    box-shadow: 0 0 25px #0284c7;
+    cursor: pointer;
+}
+
+.capture-btn:active {
+    transform: scale(.9);
+}
+
+.hint {
+    position: absolute;
+    bottom: 25%;
+    width: 100%;
+    text-align: center;
+    color: #cbd5e1;
+    font-size: 13px;
+}
+
+#message {
+    position: absolute;
+    top: 65px;
+    width: 100%;
+    text-align: center;
+    color: #38bdf8;
+    font-size: 13px;
+    z-index: 5;
+}
+
+#preview {
+    display: none;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #020617;
+    z-index: 3;
+}
+
+.actions {
+    display: none;
+    position: absolute;
+    bottom: 12%;
+    left: 0;
+    width: 100%;
+    justify-content: center;
+    gap: 20px;
+    z-index: 6;
+}
+
+.action-btn {
+    padding: 14px 23px;
+    border: none;
+    border-radius: 25px;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.retake {
+    background: #334155;
+    color: white;
+}
+
+.send {
+    background: #0284c7;
+    color: white;
+}
+</style>
+</head>
+
+<body>
+<div class="camera-screen">
+
+    <video id="video" autoplay playsinline></video>
+    <img id="preview">
+
+    <div class="top-bar">
+        <div class="brand">KIMM TRADER</div>
+        <button class="switch-btn" id="switch">↻ Flip</button>
+    </div>
+
+    <div id="message">Inaandaa kamera...</div>
+
+    <div class="hint" id="hint">
+        Elekeza kamera kwenye chati yako ya Pocket Option
+    </div>
+
+    <div class="capture-area" id="captureArea">
+        <button class="capture-btn" id="capture"></button>
+    </div>
+
+    <div class="actions" id="actions">
+        <button class="action-btn retake" id="retake">RETAKE</button>
+        <button class="action-btn send" id="send">USE PHOTO</button>
+    </div>
+
+    <canvas id="canvas" style="display:none"></canvas>
+</div>
+
+<script>
+const video = document.getElementById("video");
+const preview = document.getElementById("preview");
+const canvas = document.getElementById("canvas");
+const message = document.getElementById("message");
+
+let stream = null;
+let facing = "environment";
+let capturedImage = null;
+
+async function startCamera() {
+    try {
+        if (stream) {
+            stream.getTracks().forEach(track => track.stop());
+        }
+
+        stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: facing,
+                width: { ideal: 1920 },
+                height: { ideal: 1080 }
+            },
+            audio: false
+        });
+
+        video.srcObject = stream;
+        message.textContent = "Kamera iko tayari";
+    } catch (error) {
+        message.textContent =
+            "Imeshindikana kufungua kamera. Ruhusu camera permission.";
+    }
+}
+
+document.getElementById("capture").onclick = () => {
+    if (!video.videoWidth) return;
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    canvas.getContext("2d").drawImage(
+        video, 0, 0, canvas.width, canvas.height
+    );
+
+    capturedImage = canvas.toDataURL("image/jpeg", 0.92);
+    preview.src = capturedImage;
+    preview.style.display = "block";
+
+    document.getElementById("captureArea").style.display = "none";
+    document.getElementById("hint").style.display = "none";
+    document.getElementById("actions").style.display = "flex";
+
+    message.textContent = "Picha imepigwa";
+};
+
+document.getElementById("retake").onclick = () => {
+    preview.style.display = "none";
+    document.getElementById("captureArea").style.display = "flex";
+    document.getElementById("hint").style.display = "block";
+    document.getElementById("actions").style.display = "none";
+    message.textContent = "Piga picha nyingine";
+};
+
+document.getElementById("switch").onclick = () => {
+    facing = facing === "environment" ? "user" : "environment";
+    startCamera();
+};
+
+document.getElementById("send").onclick = () => {
+    if (!capturedImage) return;
+
+    window.parent.postMessage({
+    isStreamlitMessage: true,
+    type: "streamlit:setComponentValue",
+    value: capturedImage
+}, "*");
+
+    message.textContent = "Picha imetumwa kwa KIMM TRADER";
+};
+
+window.parent.postMessage({
+    isStreamlitMessage: true,
+    type: "streamlit:componentReady",
+    apiVersion: 1
+}, "*");
+
+window.parent.postMessage({
+    isStreamlitMessage: true,
+    type: "streamlit:setFrameHeight",
+    height: window.screen.availHeight
+}, "*");
+
+startCamera();
+</script>
+</body>
+</html>
