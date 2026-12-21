@@ -2814,10 +2814,7 @@ def show_signals_page() -> None:
     )
 
     if scan_source == "Pocket Option Live Camera Auto-Scan":
-        st.info(
-            "Piga picha ya chati ya Pocket Option kwenye fremu kubwa ya kamera — **picha ikipigwa tu inachambuliwa mara moja na signal inatolewa papo hapo** "
-            "(bila kuzuiliwa na countdown, wala kurekodi video ya 200MB). Muda ni **EAT** na **Expiry ni dakika 5**."
-        )
+        st.caption("EAT • Expiry 5m")
         otc_col1, otc_col2, otc_col3 = st.columns(3)
         with otc_col1:
             otc_pair_input = st.text_input(
