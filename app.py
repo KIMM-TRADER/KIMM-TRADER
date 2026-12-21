@@ -23,10 +23,11 @@ import numpy as np
 from indicators import get_data
 import streamlit.components.v1 as components
 import textwrap
-KIMM_CAMERA = components.declare_component(
-    "kimm_camera",
-    path=str(Path(__file__).parent / "components" / "camera")
-)
+camera_dir = Path(__file__).resolve().parent / "components" / "camera"
+if (camera_dir / "index.html").exists():
+    KIMM_CAMERA = components.declare_component("kimm_camera", path=str(camera_dir))
+else:
+    KIMM_CAMERA = None
 try:
     from signals import get_signal
 except ImportError:
