@@ -2873,9 +2873,9 @@ def show_signals_page() -> None:
                     div[data-testid="stCameraInput"] img,
                     div[data-testid="stCameraInput"] canvas,
                     div[data-testid="stCameraInput"] iframe {
-                        width: 200% !important;
-                        max-width: 200% !important;
-                        min-width: 200% !important;
+                        width: 110% !important;
+                        max-width: 110% !important;
+                        min-width: 110% !important;
                     }
                     div[data-testid="stCameraInput"] video,
                     div[data-testid="stCameraInput"] img,
@@ -2886,7 +2886,7 @@ def show_signals_page() -> None:
                         border-radius: 15px !important;
                     }
                     div[data-testid="stCameraInput"] button {
-                        width: 200% !important;
+                        width: 110% !important;
                     }
                     </style>
                     """,
