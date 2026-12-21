@@ -2883,7 +2883,7 @@ def show_signals_page() -> None:
                         min-height: 800px !important;
                         height: 85dvh !important;
                         object-fit: contain !important;
-                        border-radius: 10px !important;
+                        border-radius: 20px !important;
                     }
                     div[data-testid="stCameraInput"] button {
                         width: 105% !important;
