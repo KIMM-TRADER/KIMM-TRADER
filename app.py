@@ -2856,7 +2856,7 @@ def show_signals_page() -> None:
                 key="kimm_camera_capture",
                 default=None,
             )
-         else:
+        else:
             st.markdown(
                 """
                 <style>
@@ -2866,12 +2866,14 @@ def show_signals_page() -> None:
                 div[data-testid="stCameraInput"] img {
                     width: 100% !important;
                     max-width: 100% !important;
+                    min-height: 360px !important;
+                    aspect-ratio: 4 / 3 !important;
+                    object-fit: cover !important;
                 }
                 </style>
                 """,
                 unsafe_allow_html=True,
             )
-            st.info("Custom camera haipatikani kwenye cloud; tumia kamera ya kawaida au pakia picha.")
             camera_data = st.camera_input(
                 "Piga picha ya chart",
                 key="kimm_camera_fallback",
