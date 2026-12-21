@@ -2872,12 +2872,24 @@ def show_signals_page() -> None:
             key="po_chart_upload",
         )
 
-        source_file = (
-            io.BytesIO(base64.b64decode(camera_data.split(",", 1)[1]))
-            if camera_data
-            else uploaded_img
-        )
-        
+        source_file = None
+        if camera_data is not None:
+            if hasattr(camera_data, "getvalue"):
+                source_file = io.BytesIO(camera_data.getvalue())
+            elif isinstance(camera_data, str):
+                b64_str = camera_data.split(",", 1)[1] if "," in camera_data else camera_data
+                source_file = io.BytesIO(base64.b64decode(b64_str))
+            elif isinstance(camera_data, dict):
+                raw = camera_data.get("image") or camera_data.get("data")
+                if hasattr(raw, "getvalue"):
+                    source_file = io.BytesIO(raw.getvalue())
+                elif isinstance(raw, (bytes, bytearray)):
+                    source_file = io.BytesIO(bytes(raw))
+                elif isinstance(raw, str):
+                    b64_str = raw.split(",", 1)[1] if "," in raw else raw
+                    source_file = io.BytesIO(base64.b64decode(b64_str))
+        elif uploaded_img is not None:
+            source_file = uploaded_img
 
         if source_file is not None:
             try:
