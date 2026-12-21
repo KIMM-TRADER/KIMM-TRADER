@@ -2847,50 +2847,11 @@ def show_signals_page() -> None:
         camera_data = None
 
         if st.session_state.kimm_camera_open:
-           
-         if KIMM_CAMERA is not None:
-            camera_data = KIMM_CAMERA(
-                key="kimm_camera_capture",
-                default=None,
-            )
-        else:
-            st.markdown(
-                """
-                <style>
-                @media (max-width: 768px) {
-                    div[data-testid="stCameraInput"] {
-                        position: fixed !important;
-                        top: 0 !important;
-                        left: 0 !important;
-                        width: 100vw !important;
-                        height: 100dvh !important;
-                        max-width: 100vw !important;
-                        z-index: 999999 !important;
-                        background: #0b0f17 !important;
-                        padding: 12px !important;
-                        margin: 0 !important;
-                        overflow-y: auto !important;
-                    }
-                    div[data-testid="stCameraInput"] > div,
-                    div[data-testid="stCameraInput"] video,
-                    div[data-testid="stCameraInput"] img,
-                    div[data-testid="stCameraInput"] iframe {
-                        width: 100% !important;
-                        max-width: 100% !important;
-                        height: 75dvh !important;
-                        min-height: 420px !important;
-                        object-fit: contain !important;
-                    }
-                }
-                </style>
-                """,
-                unsafe_allow_html=True,
-            )
-            camera_data = st.camera_input(
-                "Piga picha ya chart",
-                key="kimm_camera_fallback",
-            )    
-
+            if KIMM_CAMERA is not None:
+                camera_data = KIMM_CAMERA(
+                    key="kimm_camera_capture",
+                    default=None,
+                )
 
         if st.button("CLOSE CAMERA", key="close_kimm_camera"):
             st.session_state.kimm_camera_open = False
@@ -2901,6 +2862,38 @@ def show_signals_page() -> None:
             type=["png", "jpg", "jpeg"],
             key="po_chart_upload",
         )
+
+        source_file = None
+        if KIMM_CAMERA is not None:
+            camera_data = KIMM_CAMERA(
+                key="kimm_camera_capture",
+                default=None,
+            )
+        else:
+            st.markdown(
+                """
+                <style>
+                div[data-testid="stCameraInput"],
+                div[data-testid="stCameraInput"] > div,
+                div[data-testid="stCameraInput"] > div > div,
+                div[data-testid="stCameraInput"] video,
+                div[data-testid="stCameraInput"] img,
+                div[data-testid="stCameraInput"] iframe {
+                    width: 100% !important;
+                    max-width: 100% !important;
+                    min-height: 560px !important;
+                    height: 65vh !important;
+                    aspect-ratio: auto !important;
+                    object-fit: cover !important;
+                }
+                </style>
+                """,
+                unsafe_allow_html=True,
+            )
+            camera_data = st.camera_input(
+                "Piga picha ya chart",
+                key="kimm_camera_fallback",
+            )
 
         source_file = None
         if camera_data is not None:
