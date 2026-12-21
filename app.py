@@ -2864,20 +2864,29 @@ def show_signals_page() -> None:
                 st.markdown(
                     """
                     <style>
-                    @media (max-width: 768px) {
-                        div[data-testid="stCameraInput"] {
-                            width: 100% !important;
-                            max-width: 100% !important;
-                        }
-                        div[data-testid="stCameraInput"] video,
-                        div[data-testid="stCameraInput"] img,
-                        div[data-testid="stCameraInput"] iframe {
-                            width: 100% !important;
-                            max-width: 100% !important;
-                            min-height: 360px !important;
-                            height: auto !important;
-                            object-fit: contain !important;
-                        }
+                    div[data-testid="stCameraInput"],
+                    div[data-testid="stCameraInput"] > label,
+                    div[data-testid="stCameraInput"] > div,
+                    div[data-testid="stCameraInput"] > div > div,
+                    div[data-testid="stCameraInput"] picture,
+                    div[data-testid="stCameraInput"] video,
+                    div[data-testid="stCameraInput"] img,
+                    div[data-testid="stCameraInput"] canvas,
+                    div[data-testid="stCameraInput"] iframe {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        min-width: 100% !important;
+                    }
+                    div[data-testid="stCameraInput"] video,
+                    div[data-testid="stCameraInput"] img,
+                    div[data-testid="stCameraInput"] canvas {
+                        min-height: 440px !important;
+                        height: 55dvh !important;
+                        object-fit: contain !important;
+                        border-radius: 10px !important;
+                    }
+                    div[data-testid="stCameraInput"] button {
+                        width: 100% !important;
                     }
                     </style>
                     """,
