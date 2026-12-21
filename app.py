@@ -2873,20 +2873,20 @@ def show_signals_page() -> None:
                     div[data-testid="stCameraInput"] img,
                     div[data-testid="stCameraInput"] canvas,
                     div[data-testid="stCameraInput"] iframe {
-                        width: 100% !important;
-                        max-width: 100% !important;
-                        min-width: 100% !important;
+                        width: 200% !important;
+                        max-width: 200% !important;
+                        min-width: 200% !important;
                     }
                     div[data-testid="stCameraInput"] video,
                     div[data-testid="stCameraInput"] img,
                     div[data-testid="stCameraInput"] canvas {
-                        min-height: 440px !important;
-                        height: 55dvh !important;
+                        min-height: 660px !important;
+                        height: 85dvh !important;
                         object-fit: contain !important;
-                        border-radius: 10px !important;
+                        border-radius: 15px !important;
                     }
                     div[data-testid="stCameraInput"] button {
-                        width: 100% !important;
+                        width: 200% !important;
                     }
                     </style>
                     """,
