@@ -2850,9 +2850,16 @@ def show_signals_page() -> None:
         camera_data = None
 
         if st.session_state.kimm_camera_open:
-            camera_data = KIMM_CAMERA(
-                key="kimm_camera_capture",
-                default=None,
+            if KIMM_CAMERA is not None:
+                camera_data = KIMM_CAMERA(
+                 key="kimm_camera_capture",
+                 default=None,
+            )
+        else:
+            st.info("Custom camera haipatikani kwenye cloud; tumia kamera ya kawaida au pakia picha.")
+            camera_data = st.camera_input(
+                "Piga picha ya chart",
+                key="kimm_camera_fallback",
             )
 
         if st.button("CLOSE CAMERA", key="close_kimm_camera"):
