@@ -2857,15 +2857,30 @@ def show_signals_page() -> None:
             st.markdown(
                 """
                 <style>
-                div[data-testid="stCameraInput"],
-                div[data-testid="stCameraInput"] > div,
-                div[data-testid="stCameraInput"] video,
-                div[data-testid="stCameraInput"] img {
-                    width: 100% !important;
-                    max-width: 100% !important;
-                    min-height: 360px !important;
-                    aspect-ratio: 4 / 3 !important;
-                    object-fit: cover !important;
+                @media (max-width: 768px) {
+                    div[data-testid="stCameraInput"] {
+                        position: fixed !important;
+                        top: 0 !important;
+                        left: 0 !important;
+                        width: 100vw !important;
+                        height: 100dvh !important;
+                        max-width: 100vw !important;
+                        z-index: 999999 !important;
+                        background: #0b0f17 !important;
+                        padding: 12px !important;
+                        margin: 0 !important;
+                        overflow-y: auto !important;
+                    }
+                    div[data-testid="stCameraInput"] > div,
+                    div[data-testid="stCameraInput"] video,
+                    div[data-testid="stCameraInput"] img,
+                    div[data-testid="stCameraInput"] iframe {
+                        width: 100% !important;
+                        max-width: 100% !important;
+                        height: 75dvh !important;
+                        min-height: 420px !important;
+                        object-fit: contain !important;
+                    }
                 }
                 </style>
                 """,
