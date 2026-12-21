@@ -2841,8 +2841,16 @@ def show_signals_page() -> None:
         if "kimm_camera_open" not in st.session_state:
             st.session_state.kimm_camera_open = False
 
-        if st.button("📷 OPEN CAMERA", key="open_kimm_camera"):
-            st.session_state.kimm_camera_open = True
+        col_open, col_close = st.columns(2)
+        with col_open:
+            if st.button("📷 OPEN CAMERA", key="open_kimm_camera", use_container_width=True):
+                st.session_state.kimm_camera_open = True
+                st.rerun()
+        with col_close:
+            if st.button("CLOSE CAMERA", key="close_kimm_camera", use_container_width=True):
+                st.session_state.kimm_camera_open = False
+                st.session_state.pop("kimm_camera_fallback", None)
+                st.rerun()
 
         camera_data = None
 
@@ -2852,10 +2860,33 @@ def show_signals_page() -> None:
                     key="kimm_camera_capture",
                     default=None,
                 )
-
-        if st.button("CLOSE CAMERA", key="close_kimm_camera"):
-            st.session_state.kimm_camera_open = False
-            st.rerun()
+            else:
+                st.markdown(
+                    """
+                    <style>
+                    @media (max-width: 768px) {
+                        div[data-testid="stCameraInput"] {
+                            width: 100% !important;
+                            max-width: 100% !important;
+                        }
+                        div[data-testid="stCameraInput"] video,
+                        div[data-testid="stCameraInput"] img,
+                        div[data-testid="stCameraInput"] iframe {
+                            width: 100% !important;
+                            max-width: 100% !important;
+                            min-height: 360px !important;
+                            height: auto !important;
+                            object-fit: contain !important;
+                        }
+                    }
+                    </style>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                camera_data = st.camera_input(
+                    "Piga picha ya chart",
+                    key="kimm_camera_fallback",
+                )
 
         uploaded_img = st.file_uploader(
             "Au chagua picha ya chart (PNG, JPG, JPEG)",
@@ -2864,39 +2895,7 @@ def show_signals_page() -> None:
         )
 
         source_file = None
-        if KIMM_CAMERA is not None:
-            camera_data = KIMM_CAMERA(
-                key="kimm_camera_capture",
-                default=None,
-            )
-        else:
-            st.markdown(
-                """
-                <style>
-                div[data-testid="stCameraInput"],
-                div[data-testid="stCameraInput"] > div,
-                div[data-testid="stCameraInput"] > div > div,
-                div[data-testid="stCameraInput"] video,
-                div[data-testid="stCameraInput"] img,
-                div[data-testid="stCameraInput"] iframe {
-                    width: 100% !important;
-                    max-width: 100% !important;
-                    min-height: 560px !important;
-                    height: 65vh !important;
-                    aspect-ratio: auto !important;
-                    object-fit: cover !important;
-                }
-                </style>
-                """,
-                unsafe_allow_html=True,
-            )
-            camera_data = st.camera_input(
-                "Piga picha ya chart",
-                key="kimm_camera_fallback",
-            )
-
-        source_file = None
-        if camera_data is not None:
+        if st.session_state.kimm_camera_open and camera_data is not None:
             if hasattr(camera_data, "getvalue"):
                 source_file = io.BytesIO(camera_data.getvalue())
             elif isinstance(camera_data, str):
